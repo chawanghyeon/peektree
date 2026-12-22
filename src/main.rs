@@ -144,15 +144,10 @@ fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> s
 
 /// 터미널을 쓰기 전 상태로 되돌린다
 fn leave() {
+    // Windows는 이 명령을 못 한다고 답하므로 따로 보낸다. 함께 보내면 뒤의 것까지 나가지 않는다
+    let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     // 창이 이미 닫혔으면 되돌릴 것이 없다
-    let _ = execute!(
-        stdout(),
-        PopKeyboardEnhancementFlags,
-        DisableBracketedPaste,
-        DisableMouseCapture,
-        LeaveAlternateScreen,
-        cursor::Show
-    );
+    let _ = execute!(stdout(), DisableBracketedPaste, DisableMouseCapture, LeaveAlternateScreen, cursor::Show);
     let _ = terminal::disable_raw_mode();
 }
 

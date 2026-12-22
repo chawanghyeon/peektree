@@ -30,6 +30,7 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 
 [dev-dependencies]
+portable-pty = "0.9.0"
 tempfile = "3"
 
 [lints.clippy]
