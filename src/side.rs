@@ -605,3 +605,26 @@ fn commits(app: &App, w: usize) -> Vec<Item> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_told_in_the_largest_unit() {
+        let (m, h, d) = (60, 3600, 86400);
+        for (s, want) in [
+            (59, "방금"),
+            (m, "1분 전"),
+            (h - 1, "59분 전"),
+            (h, "1시간 전"),
+            (d - 1, "23시간 전"),
+            (3 * d, "3일 전"),
+            (400 * d, "1년 전"),
+            (-5, "방금"),
+        ] {
+            assert_eq!(ago(1_000_000_000, 1_000_000_000 - s), want, "{s}초");
+        }
+        assert_eq!(ago(1_000_000_000, 0), "", "모르는 시각");
+    }
+}

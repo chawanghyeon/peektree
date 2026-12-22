@@ -558,6 +558,12 @@ mod tests {
         has("a.gd", "func go():\n\tpass", &[("func", Tok::Keyword), ("pass", Tok::Control)]);
         has("run", "#!/bin/sh\nif true; then echo hi; fi", &[("if", Tok::Control)]);
         has("a.md", "# 제목\n", &[("제목", Tok::Title)]);
+        has("a.c", "int go() { return 1; }", &[("int", Tok::Type), ("go", Tok::Function), ("return", Tok::Control)]);
+        has("a.js", "const a = 1;", &[("const", Tok::Keyword), ("1", Tok::Number)]);
+        has("a.tsx", "const a = <b>x</b>;", &[("const", Tok::Keyword)]);
+        has("a.sh", "if true; then echo hi; fi", &[("if", Tok::Control)]);
+        has("a.css", "a { color: red; }", &[("color", Tok::Variable)]);
+        has("uv.lock", "k = \"v\"", &[("\"v\"", Tok::String)]);
         has("tool", "#!/usr/bin/env python3\nimport os", &[("import", Tok::Control)]);
         has("tool", "#!/usr/bin/perl\nif x", &[("if", Tok::Plain)]);
     }

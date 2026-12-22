@@ -1,65 +1,208 @@
 //! 진짜 터미널처럼 만든 창에서 프로그램을 켜고 끈다.
 
 mod common;
-use common::Repo;
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use common::{Repo, write};
+use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
-use std::sync::mpsc::channel;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+
+/// 색과 커서를 옮기는 명령과 빈칸을 뺀 글자. 한글은 글자마다 커서를 옮기며 나오고,
+/// 그대로인 칸은 다시 나오지 않아 빈칸이 빠지기도 한다
+fn plain(s: &str) -> String {
+    let mut out = String::new();
+    let mut c = s.chars();
+    while let Some(x) = c.next() {
+        if x == '\u{1b}' {
+            // ESC [ 숫자들 글자
+            if c.next() == Some('[') {
+                c.find(|x| ('@'..='~').contains(x));
+            }
+        } else if x != ' ' {
+            out.push(x);
+        }
+    }
+    out
+}
+
+struct Term {
+    child: Box<dyn Child + Send + Sync>,
+    master: Box<dyn MasterPty + Send>,
+    to: Box<dyn Write + Send>,
+    from: Receiver<Vec<u8>>,
+    /// 지금까지 나온 글자
+    out: String,
+    /// 키보드 확장을 아는 터미널인지
+    keys: bool,
+}
+
+impl Term {
+    fn open(at: &Path) -> Self {
+        let mut c = CommandBuilder::new(env!("CARGO_BIN_EXE_peektree"));
+        c.arg(at);
+        Self::start(c)
+    }
+
+    fn start(mut c: CommandBuilder) -> Self {
+        let size = PtySize { rows: 40, cols: 160, pixel_width: 0, pixel_height: 0 };
+        let pty = native_pty_system().openpty(size).unwrap();
+        c.env("TERM", "xterm-256color");
+        let child = pty.slave.spawn_command(c).unwrap();
+        drop(pty.slave);
+        let (mut from, to) = (pty.master.try_clone_reader().unwrap(), pty.master.take_writer().unwrap());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut b = [0; 1 << 16];
+            while let Ok(n @ 1..) = from.read(&mut b) {
+                if tx.send(b[..n].to_vec()).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { child, master: pty.master, to, from: rx, out: String::new(), keys: true }
+    }
+
+    fn send(&mut self, s: &str) {
+        self.to.write_all(s.as_bytes()).unwrap();
+    }
+
+    /// 글자가 새로 나올 때까지 기다린다. 물음에는 터미널처럼 답한다
+    #[track_caller]
+    fn wait(&mut self, t: &str) {
+        let end = Instant::now() + Duration::from_secs(40);
+        let start = self.out.len();
+        while !self.out[start..].contains(t) && !plain(&self.out[start..]).contains(&t.replace(' ', "")) {
+            assert!(Instant::now() < end, "40초 안에 “{t}”가 나오지 않음\n{:?}", self.out);
+            let Ok(b) = self.from.recv_timeout(Duration::from_millis(100)) else { continue };
+            let s = String::from_utf8_lossy(&b).into_owned();
+            // 커서 자리, 키보드 확장, 터미널의 종류
+            for (ask, answer) in [("\x1b[6n", "\x1b[1;1R"), ("\x1b[?u", "\x1b[?0u"), ("\x1b[c", "\x1b[?62c")] {
+                if s.contains(ask) && (self.keys || ask != "\x1b[?u") {
+                    self.send(answer);
+                }
+            }
+            self.out += &s;
+        }
+    }
+
+    fn end(&mut self) -> ExitStatus {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            match self.child.try_wait().unwrap() {
+                Some(s) => return s,
+                None if Instant::now() > end => panic!("끝나지 않음"),
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+}
 
 #[test]
 fn a_click_works_and_quitting_gives_the_terminal_back() {
     let r = Repo::new();
-    let size = PtySize { rows: 40, cols: 160, pixel_width: 0, pixel_height: 0 };
-    let pty = native_pty_system().openpty(size).unwrap();
-    let mut c = CommandBuilder::new(env!("CARGO_BIN_EXE_peektree"));
-    c.arg(&r.root);
-    c.env("TERM", "xterm-256color");
-    let mut child = pty.slave.spawn_command(c).unwrap();
-    drop(pty.slave);
-    let (mut from, mut to) = (pty.master.try_clone_reader().unwrap(), pty.master.take_writer().unwrap());
-    let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let mut b = [0; 1 << 16];
-        while let Ok(n @ 1..) = from.read(&mut b) {
-            if tx.send(b[..n].to_vec()).is_err() {
-                return;
+    let mut t = Term::open(&r.root);
+    // 키보드 확장을 모르는 터미널에서는 켜지 않는다
+    t.keys = false;
+    t.wait("Git");
+    assert!(!t.out.contains("\x1b[>1u"), "{:?}", t.out);
+    // “전체 파일” 메뉴를 누르고 뗀다
+    t.send("\x1b[<0;11;3M\x1b[<0;11;3m");
+    t.wait("README.md");
+    t.send("q");
+    t.wait("\x1b[?1049l");
+    assert!(t.out.contains("\x1b[?1049h"), "다른 화면에서 열지 않음\n{:?}", t.out);
+    assert!(t.end().success());
+}
+
+#[test]
+fn edits_and_messages_are_drawn_without_a_key() {
+    let r = Repo::new();
+    let mut t = Term::open(&r.root);
+    t.wait("Git");
+    // 찾는 동안에는 커서가 보인다
+    t.send("\x10");
+    t.wait("찾을 파일 이름을 치세요.");
+    assert!(t.out.contains("\x1b[?25h"), "{:?}", t.out);
+    assert!(cfg!(windows) || t.out.contains("\x1b[>1u"), "키보드 확장을 켜지 않음\n{:?}", t.out);
+    t.send("\x1b");
+    write(&r.root, "born.py", "a = 1\n");
+    // 알림이 떴다가 저절로 사라져 원래 줄이 다시 나온다
+    t.wait("고쳤습니다");
+    let seen = Instant::now();
+    t.wait("클릭 정의와 사용하는 곳");
+    assert!(seen.elapsed() < Duration::from_secs(10), "늦게 사라짐: {:?}", seen.elapsed());
+    t.send("q");
+    t.wait("\x1b[?1049l");
+    assert!(t.end().success());
+}
+
+/// 아무 일이 없어도 “방금”이 “1분 전”으로 바뀐다
+#[test]
+fn times_move_on_without_a_key() {
+    let r = Repo::new();
+    write(&r.root, "born.py", "a = 1\n");
+    let f = std::fs::File::options().write(true).open(r.root.join("born.py")).unwrap();
+    f.set_modified(std::time::SystemTime::now() - Duration::from_secs(50)).unwrap();
+    let mut t = Term::open(&r.root);
+    t.wait("1개");
+    t.wait("1분 전");
+    t.send("q");
+    t.wait("\x1b[?1049l");
+}
+
+/// 창을 닫으면 프로그램도 끝난다. 닫힘 신호를 무시하게 켰어도(nohup) 남지 않는다
+#[cfg(unix)]
+#[test]
+fn closing_the_window_ends_the_program() {
+    for ignore in [false, true] {
+        let r = Repo::new();
+        let mut c = CommandBuilder::new("sh");
+        let trap = if ignore { "trap '' HUP; " } else { "" };
+        c.args(["-c", &format!("{trap}exec \"$0\" \"$1\""), env!("CARGO_BIN_EXE_peektree")]);
+        c.arg(&r.root);
+        let mut t = Term::start(c);
+        t.wait("Git");
+        let Term { mut child, master, mut to, from, .. } = t;
+        // 읽던 쪽이 글자를 하나 더 받고 끝나야 창이 완전히 닫힌다
+        drop(from);
+        to.write_all(b"\t").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        drop((to, master));
+        let end = Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > end {
+                child.kill().unwrap();
+                panic!("창을 닫아도 끝나지 않음. 신호 무시: {ignore}");
             }
-        }
-    });
-    let mut out = String::new();
-    let (mut click, mut quit) = (false, false);
-    let end = Instant::now() + Duration::from_secs(20);
-    while !out.contains("\x1b[?1049l") && Instant::now() < end {
-        let Ok(b) = rx.recv_timeout(Duration::from_millis(100)) else { continue };
-        let s = String::from_utf8_lossy(&b).into_owned();
-        // 터미널이 해야 할 답: 커서 자리와 터미널의 종류
-        if s.contains("\x1b[6n") {
-            to.write_all(b"\x1b[1;1R").unwrap();
-        }
-        if s.contains("\x1b[c") {
-            to.write_all(b"\x1b[?62c").unwrap();
-        }
-        out += &s;
-        if !click && out.contains("Git") {
-            // “전체 파일” 메뉴를 누르고 뗀다
-            click = true;
-            to.write_all(b"\x1b[<0;11;3M\x1b[<0;11;3m").unwrap();
-        }
-        if !quit && out.contains("README.md") {
-            quit = true;
-            to.write_all(b"q").unwrap();
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
-    assert!(quit, "누른 메뉴가 나오지 않음\n{out:?}");
-    assert!(out.contains("\x1b[?1049h") && out.contains("\x1b[?1049l"), "끝낸 뒤에도 다른 화면에 남음\n{out:?}");
-    let end = Instant::now() + Duration::from_secs(10);
-    let done = loop {
-        match child.try_wait().unwrap() {
-            Some(s) => break s,
-            None if Instant::now() > end => panic!("끝나지 않음"),
-            None => std::thread::sleep(Duration::from_millis(50)),
-        }
-    };
-    assert!(done.success());
+}
+
+#[test]
+fn a_folder_that_is_not_a_repo_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    let mut t = Term::open(d.path());
+    t.wait("git 저장소가 아닙니다");
+    assert!(!t.end().success());
+    assert!(!t.out.contains("\x1b[?1049h"), "화면을 바꾸기 전에 알린다");
+}
+
+#[test]
+fn options_answer_without_a_terminal() {
+    let run = |a: &[&str]| Command::new(env!("CARGO_BIN_EXE_peektree")).args(a).output().unwrap();
+    let text =
+        |o: &Output| (o.status.success(), String::from_utf8_lossy(&[&*o.stdout, &*o.stderr].concat()).into_owned());
+    for a in ["-h", "--help"] {
+        let (ok, s) = text(&run(&[a]));
+        assert!(ok && s.contains("쓰는 법: peektree [폴더]"), "{s}");
+    }
+    for a in ["-V", "--version"] {
+        assert_eq!(text(&run(&[a])), (true, format!("peektree {}\n", env!("CARGO_PKG_VERSION"))));
+    }
+    let (ok, s) = text(&run(&["--nope"]));
+    assert!(!ok && s.contains("모르는 옵션입니다: --nope") && s.contains("쓰는 법"), "{s}");
+    assert_eq!(text(&run(&["."])), (false, "peektree는 터미널에서 실행해야 합니다\n".into()));
 }

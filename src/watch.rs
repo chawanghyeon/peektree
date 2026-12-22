@@ -300,6 +300,10 @@ mod tests {
         w.watcher = Some(Box::new(Full::new(|_| {}, notify::Config::default()).unwrap()));
         assert!(!w.files(d.path(), ["a.py"].into_iter()));
         assert!(w.poll);
+        // 없어진 폴더는 더 살피지 않는다
+        w.watched.insert(d.path().join("gone"));
+        w.roots(&[]);
+        assert!(w.watched.is_empty());
         assert_eq!(Full::kind(), notify::WatcherKind::NullWatcher);
         w.watcher = None;
         assert!(!w.files(d.path(), ["a.py"].into_iter()));

@@ -922,11 +922,10 @@ impl Ui {
     fn move_use(&self, app: &mut App, by: i64) {
         app.move_use(by);
         let n = self.popup.map_or(1, |p| p.height.saturating_sub(4)) as usize;
-        if let Some(u) = &mut app.uses {
-            // 파일의 첫 줄이면 파일 이름도 보이게 한다
-            let head = u.pick - usize::from(matches!(u.rows.get(u.pick.wrapping_sub(1)), Some(UseRow::File(..))));
-            u.top = if head < u.top { head } else { u.top.max((u.pick + 1).saturating_sub(n)) };
-        }
+        let Some(u) = &mut app.uses else { return };
+        // 파일의 첫 줄이면 파일 이름도 보이게 한다
+        let head = u.pick - usize::from(matches!(u.rows.get(u.pick.wrapping_sub(1)), Some(UseRow::File(..))));
+        u.top = if head < u.top { head } else { u.top.max((u.pick + 1).saturating_sub(n)) };
     }
 
     fn find_key(&mut self, app: &mut App, k: KeyEvent, ctrl: bool) {
@@ -1077,4 +1076,27 @@ fn code_line(
 fn std_root(s: &str) -> Option<usize> {
     let i = s.rfind("/python3").or_else(|| s.rfind("/Lib/"))?;
     Some(i + 1 + s[i + 1..].find('/')? + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_paths_start_after_the_python_folder() {
+        for (p, want) in [
+            ("/usr/lib/python3.11/json/decoder.py", Some("json/decoder.py")),
+            ("C:/Python311/Lib/json/decoder.py", Some("json/decoder.py")),
+            ("/somewhere/else.py", None),
+        ] {
+            assert_eq!(std_root(p).map(|i| &p[i..]), want, "{p}");
+        }
+    }
+
+    #[test]
+    fn text_stops_at_the_edge() {
+        let mut b = Buffer::empty(Rect::new(0, 0, 6, 1));
+        assert_eq!(put(&mut b, 0, 0, 4, "a가나", Style::new()), 3, "반쪽 글자는 놓지 않는다");
+        assert_eq!([0, 1, 3, 5].map(|x| b[(x, 0)].symbol()), ["a", "가", " ", " "]);
+    }
 }
