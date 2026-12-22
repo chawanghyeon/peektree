@@ -113,8 +113,10 @@ impl Store {
                 "빈 파일입니다.".into()
             } else if c.old.is_some() {
                 "이름만 바뀌고 내용은 같습니다.".into()
+            } else if matches!(c.b, Side::Submodule(_)) {
+                "서브모듈 안에 커밋하지 않은 변경이 있습니다.".into()
             } else {
-                "내용은 같고 실행 권한만 바뀌었습니다.".into()
+                "내용은 같고, 실행 권한이나 git에 올린 상태만 바뀌었습니다.".into()
             });
         }
         let d = Doc::diff(text(old, a), text(&c.path, b));

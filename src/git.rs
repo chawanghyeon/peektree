@@ -1,6 +1,6 @@
 //! 설치된 git을 읽기 전용으로 부르고 답을 해석한다.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
@@ -209,10 +209,15 @@ pub struct Change {
 /// 파일의 지금 상태를 값 하나로 나타낸다. 없는 파일이면 None
 pub fn disk(dir: &Path, path: &str) -> Side {
     match dir.join(path).symlink_metadata() {
-        Ok(m) if m.is_dir() => Side::Submodule(String::new()),
+        Ok(m) if m.is_dir() => Side::Submodule(head_of(&dir.join(path))),
         Ok(m) => Side::Disk { time: mtime(&m), len: m.len() },
         Err(_) => Side::None,
     }
+}
+
+/// 서브모듈이 지금 있는 커밋. 받지 않은 폴더에서 물으면 바깥 저장소의 커밋이 나오므로 묻지 않는다
+fn head_of(dir: &Path) -> String {
+    if dir.join(".git").exists() { line(dir, &["rev-parse", "HEAD"]).unwrap_or_default() } else { String::new() }
 }
 
 fn mtime(m: &std::fs::Metadata) -> u64 {
@@ -231,7 +236,7 @@ pub fn status(dir: &Path) -> Res<Vec<Change>> {
 /// 고친 파일의 지금 상태를 채운다
 fn on_disk(dir: &Path, list: &mut Vec<Change>) {
     list.retain_mut(|c| {
-        if c.kind != Kind::Deleted && !matches!(c.b, Side::Submodule(_)) {
+        if c.kind != Kind::Deleted {
             c.b = disk(dir, &c.path);
             // 목록을 받은 사이에 지워진 파일
             if c.b == Side::None {
@@ -365,15 +370,27 @@ impl Status {
 pub fn count(dir: &Path, head: &str, list: &mut [Change]) {
     let base = if head.is_empty() { empty_tree(dir) } else { head.to_string() };
     let mut args = DIFF.to_vec();
-    args.extend(["--numstat", &base, "--"]);
-    let n = run(dir, &args).map(|o| parse_diff(&text(o)).1).unwrap_or_default();
+    args.extend(["--raw", "--numstat", &base, "--"]);
+    let (now, n) = run(dir, &args).map(|o| parse_diff(&text(o))).unwrap_or_default();
+    let out: HashSet<&str> = now.iter().filter(|c| c.kind == Kind::Deleted).map(|c| c.path.as_str()).collect();
     for c in list {
         c.lines = match n.get(&c.path) {
+            _ if c.kind == Kind::Modified && out.contains(c.path.as_str()) => recount(dir, &base, &c.path),
             Some(n) => *n,
             None if c.kind == Kind::Added => disk_lines(&dir.join(&c.path)).map(|n| (n, 0)),
             None => c.lines,
         };
     }
+}
+
+/// 색인에서는 빠졌지만 폴더에 남은 파일의 줄 수. git은 지운 파일로 세므로 지금 파일과 따로 비교한다
+fn recount(dir: &Path, from: &str, path: &str) -> Option<(u32, u32)> {
+    let old = format!("{from}:{path}");
+    let mut args = DIFF.to_vec();
+    args.extend(["--numstat", &old, "--", path]);
+    let n = parse_diff(&text(run(dir, &args).ok()?)).1;
+    // 내용이 같으면 답이 비어 있다
+    n.into_values().next().unwrap_or(Some((0, 0)))
 }
 
 /// 글자 파일의 줄 수
@@ -468,7 +485,9 @@ pub fn diff(dir: &Path, from: &str, to: Option<&str>) -> Res<Vec<Change>> {
         for p in zero(&new).filter(|p| !p.ends_with('/')) {
             match at.get(p) {
                 // 기준에는 있고 지금은 색인에서 빠진 파일
-                Some(&i) => (list[i].kind, list[i].b, list[i].lines) = (Kind::Modified, disk(dir, p), None),
+                Some(&i) => {
+                    (list[i].kind, list[i].b, list[i].lines) = (Kind::Modified, disk(dir, p), recount(dir, from, p))
+                }
                 None => list.push(Change {
                     path: p.into(),
                     old: None,
@@ -480,7 +499,7 @@ pub fn diff(dir: &Path, from: &str, to: Option<&str>) -> Res<Vec<Change>> {
             }
         }
         for c in &mut list {
-            if c.kind != Kind::Deleted && !matches!(c.b, Side::Submodule(_)) {
+            if c.kind != Kind::Deleted {
                 c.b = disk(dir, &c.path);
             }
         }
@@ -531,7 +550,7 @@ pub fn files(dir: &Path, rev: Option<&str>) -> Res<Vec<String>> {
     let mut list: Vec<String> = zero(&out).filter(|p| !p.ends_with('/')).map(Into::into).collect();
     if rev.is_none() {
         let gone = text(run(dir, &["ls-files", "-z", "--deleted"])?);
-        let gone: std::collections::HashSet<&str> = zero(&gone).collect();
+        let gone: HashSet<&str> = zero(&gone).collect();
         list.retain(|p| !gone.contains(p.as_str()));
     }
     list.sort_by(|a, b| order(a, b));
@@ -621,16 +640,15 @@ pub fn refs(dir: &Path) -> Res<Refs> {
     let st = text(run(dir, &["stash", "list", "-z", "--format=%gd%x1f%H%x1f%P%x1f%ct%x1f%gs"]).unwrap_or_default());
     for e in zero(&st) {
         let f: Vec<&str> = e.splitn(5, '\x1f').collect();
-        if let [name, hash, ps, time, subject] = f[..] {
-            r.stash.push(Stash {
-                name: name.into(),
-                hash: hash.into(),
-                base: ps.split(' ').next().unwrap_or("").into(),
-                time: time.parse().unwrap_or(0),
-                subject: subject.into(),
-                files: stash_diff(dir, hash).map_or(0, |l| l.len()),
-            });
-        }
+        let [name, hash, ps, time, subject] = f[..] else { continue };
+        r.stash.push(Stash {
+            name: name.into(),
+            hash: hash.into(),
+            base: ps.split(' ').next().unwrap_or("").into(),
+            time: time.parse().unwrap_or(0),
+            subject: subject.into(),
+            files: stash_diff(dir, hash).map_or(0, |l| l.len()),
+        });
     }
     let ix = text(run(dir, &["ls-files", "-z", "--stage"]).unwrap_or_default());
     for e in zero(&ix).filter(|e| e.starts_with("160000 ")) {
@@ -783,8 +801,7 @@ fn parse_commit(s: &str) -> Option<Commit> {
 /// 커밋 그래프에 필요한 커밋들. 찾는 커밋이 모두 나오고 몇 개 더 읽으면 멈춘다.
 pub fn history(dir: &Path, heads: &[String]) -> Res<Vec<Commit>> {
     use std::io::{BufRead, BufReader, Write};
-    let mut want: std::collections::HashSet<&str> =
-        heads.iter().map(String::as_str).filter(|h| !h.is_empty()).collect();
+    let mut want: HashSet<&str> = heads.iter().map(String::as_str).filter(|h| !h.is_empty()).collect();
     if want.is_empty() {
         return Ok(vec![]);
     }
@@ -800,22 +817,20 @@ pub fn history(dir: &Path, heads: &[String]) -> Res<Vec<Commit>> {
     ]);
     let mut p =
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| failed(dir, &e))?;
-    if let Some(mut i) = p.stdin.take() {
-        // git이 먼저 끝났으면 아래에서 빈 답을 받는다
-        let _ = i.write_all(want.iter().fold(String::new(), |s, h| s + h + "\n").as_bytes());
-    }
+    let (mut i, o) = p.stdin.take().zip(p.stdout.take()).ok_or("git과 연결하지 못했습니다")?;
+    // git이 먼저 끝났으면 아래에서 빈 답을 받는다
+    let _ = i.write_all(want.iter().fold(String::new(), |s, h| s + h + "\n").as_bytes());
+    drop(i);
     let mut out = vec![];
     let mut more = 6;
-    if let Some(o) = p.stdout.take() {
-        for e in BufReader::new(o).split(0).map_while(Result::ok) {
-            let Some(c) = parse_commit(&text(e)) else { continue };
-            want.remove(c.hash.as_str());
-            out.push(c);
-            if want.is_empty() {
-                more -= 1;
-                if more == 0 {
-                    break;
-                }
+    for e in BufReader::new(o).split(0).map_while(Result::ok) {
+        let Some(c) = parse_commit(&text(e)) else { continue };
+        want.remove(c.hash.as_str());
+        out.push(c);
+        if want.is_empty() {
+            more -= 1;
+            if more == 0 {
+                break;
             }
         }
     }
