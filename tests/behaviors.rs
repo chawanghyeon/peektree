@@ -54,6 +54,21 @@ fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
 }
 
 #[test]
+fn b02_edits_within_the_same_second_keep_their_order() {
+    let r = Repo::new();
+    let base = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for (name, ms) in [("aa", 100), ("bb", 900), ("cc", 500)] {
+        let p = r.tree(name).join("new.py");
+        std::fs::write(&p, "x = 1\n").unwrap();
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(base + std::time::Duration::from_millis(ms)).unwrap();
+    }
+    let s = Screen::open(&r.root);
+    let at = ["  bb  ", "  cc  ", "  aa  "].map(|n| index(&s, n));
+    assert!(at.is_sorted(), "{at:?}");
+}
+
+#[test]
 fn b04_uncommitted_changes_show_their_kind_and_new_files() {
     let r = Repo::new();
     let t = r.tree("a");

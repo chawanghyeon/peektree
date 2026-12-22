@@ -103,8 +103,8 @@ pub struct Worktree {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub files: Vec<Change>,
-    /// 마지막으로 고친 시각. 고친 파일이 없으면 마지막 커밋 시각 (초)
-    pub time: i64,
+    /// 마지막으로 고친 시각. 고친 파일이 없으면 마지막 커밋 시각 (나노초)
+    pub nanos: u64,
     /// 많이 고친 폴더 두 개
     pub top: Vec<String>,
     /// 폴더가 지워졌거나 읽지 못한 이유
@@ -323,27 +323,31 @@ pub fn summary(dir: &Path, head: &str) -> Status {
         Ok(f) => f,
         Err(e) => return Status { error: Some(e), ..Default::default() },
     };
-    let mut time = 0;
+    let mut nanos = 0;
     let mut dirs: HashMap<&str, usize> = HashMap::new();
     for c in &files {
-        time = time.max(match c.b {
-            Side::Disk { time, .. } => (time / 1_000_000_000) as i64,
+        nanos = nanos.max(match c.b {
+            Side::Disk { time, .. } => time,
             // 지운 파일은 시각이 없으므로 들어 있던 폴더의 시각을 쓴다
-            _ => dir
-                .join(&c.path)
-                .parent()
-                .and_then(|p| p.metadata().ok())
-                .map_or(0, |m| (mtime(&m) / 1_000_000_000) as i64),
+            _ => dir.join(&c.path).parent().and_then(|p| p.metadata().ok()).map_or(0, |m| mtime(&m)),
         });
         *dirs.entry(c.path.rsplit_once('/').map_or("", |x| x.0)).or_default() += 1;
     }
-    if time == 0 && !head.is_empty() {
-        time = line(dir, &["show", "-s", "--format=%ct", head]).ok().and_then(|t| t.parse().ok()).unwrap_or(0);
+    if nanos == 0 && !head.is_empty() {
+        let secs = line(dir, &["show", "-s", "--format=%ct", head]).ok().and_then(|t| t.parse::<u64>().ok());
+        nanos = secs.unwrap_or(0) * 1_000_000_000;
     }
     let mut top: Vec<_> = dirs.into_iter().filter(|d| !d.0.is_empty()).collect();
     top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let top = top.into_iter().take(2).map(|d| d.0.to_string()).collect();
-    Status { files, time, top, error: None }
+    Status { files, nanos, top, error: None }
+}
+
+impl Status {
+    /// 마지막으로 고친 시각의 초
+    pub fn time(&self) -> i64 {
+        (self.nanos / 1_000_000_000) as i64
+    }
 }
 
 /// 아직 줄 수를 모르는 파일의 줄 수를 채운다

@@ -642,7 +642,7 @@ impl App {
         }
         let key = |i: usize| {
             let t = &self.trees[i];
-            (!t.main, std::cmp::Reverse(t.status.as_ref().map_or(0, |s| s.time)))
+            (!t.main, std::cmp::Reverse(t.status.as_ref().map_or(0, |s| s.nanos)))
         };
         let mut o: Vec<usize> = (0..self.trees.len()).collect();
         o.sort_by_key(|&i| key(i));

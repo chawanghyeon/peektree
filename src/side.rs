@@ -284,7 +284,7 @@ impl Tree<'_> {
             _ if t.main => t.branch.clone().unwrap_or_default(),
             _ => s.top.iter().map(|d| d.rsplit('/').next().unwrap_or(d)).collect::<Vec<_>>().join(", "),
         };
-        let (n, time) = (s.files.len(), s.time);
+        let (n, time) = (s.files.len(), s.time());
         self.out.push(self.when(o.left(format!("  {sub}"), fg(theme::SOFT)), n, time));
     }
 
@@ -295,15 +295,15 @@ impl Tree<'_> {
             Tree(usize),
             Stash(&'a git::Stash),
         }
-        let mut on: Vec<(i64, On, Leaf)> = vec![];
+        let mut on: Vec<(u64, On, Leaf)> = vec![];
         for &i in &app.order {
             let t = &app.trees[i];
             let s = t.status.as_ref();
             let mark = if s.is_some_and(|s| !s.files.is_empty()) { Mark::Dirty } else { Mark::Clean };
-            on.push((s.map_or(0, |s| s.time), On::Tree(i), Leaf { commit: t.head.clone(), mark }));
+            on.push((s.map_or(0, |s| s.nanos), On::Tree(i), Leaf { commit: t.head.clone(), mark }));
         }
         for s in &app.refs.stash {
-            on.push((s.time, On::Stash(s), Leaf { commit: s.base.clone(), mark: Mark::Stash }));
+            on.push((s.time as u64 * 1_000_000_000, On::Stash(s), Leaf { commit: s.base.clone(), mark: Mark::Stash }));
         }
         on.sort_by_key(|x| std::cmp::Reverse(x.0));
         let (on, leaves): (Vec<On>, Vec<Leaf>) = on.into_iter().map(|x| (x.1, x.2)).unzip();
@@ -339,7 +339,7 @@ impl Tree<'_> {
                         let t = &app.trees[*t];
                         i.act = Some(Act::Open(Id::Tree(t.path.clone())));
                         i.fresh = app.fresh.contains_key(&t.path);
-                        let (n, time) = t.status.as_ref().map_or((0, 0), |s| (s.files.len(), s.time));
+                        let (n, time) = t.status.as_ref().map_or((0, 0), |s| (s.files.len(), s.time()));
                         let name = if t.main { "메인 폴더" } else { &t.name };
                         self.when(i.name(name, fg(theme::INK)), n, time)
                     }
