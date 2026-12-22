@@ -209,7 +209,7 @@ impl Tree<'_> {
 
     fn when(&self, i: Item, files: usize, t: i64) -> Item {
         let i = if files > 0 { i.right(format!("{}개", number(files)), fg(theme::MODIFIED)) } else { i };
-        i.right(end(&ago(self.now, t), 9), fg(theme::SOFT))
+        i.right(end(&ago(self.now, t), 10), fg(theme::SOFT))
     }
 
     /// 앞부분이 같은 브랜치가 둘 이상이면 폴더로 묶는다

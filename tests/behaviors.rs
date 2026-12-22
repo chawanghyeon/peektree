@@ -47,6 +47,15 @@ fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
     assert_eq!(index(&s, "t33"), main + 1);
     let l = row(&s, "t33");
     assert!(l.contains("app, docs") && l.contains("3개") && l.contains("방금"), "{l}");
+    // 시간이 두 자리여도 파일 수와 붙지 않는다
+    s.app.now = || {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        t.as_secs() as i64 + 18 * 3600 + 60
+    };
+    s.app.stale = true;
+    s.settle();
+    let l = row(&s, "t33");
+    assert!(l.contains("3개 18시간 전"), "{l}");
     // 목록을 내려도 메인 폴더는 위에 남는다
     s.buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 160, 40));
     s.wheel(true, 100, true);
