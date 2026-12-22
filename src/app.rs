@@ -465,6 +465,7 @@ impl App {
         list.retain(|t| !t.bare);
         let mut old: HashMap<PathBuf, Worktree> = self.trees.drain(..).map(|t| (t.path.clone(), t)).collect();
         let first = old.is_empty();
+        let had = matches!(&self.cur.id, Id::Tree(p) if old.contains_key(p));
         let paths: Vec<PathBuf> = list.iter().map(|t| t.path.clone()).collect();
         let same = !first && old.len() == list.len() && paths.iter().all(|p| old.contains_key(p));
         let mut read = vec![];
@@ -517,7 +518,7 @@ impl App {
                     self.lsp = Arc::default();
                 }
                 Some(t) => self.cur.name.clone_from(&t.name),
-                None if !first => self.say("보고 있던 워크트리 폴더가 지워졌습니다"),
+                None if had => self.say("보고 있던 워크트리 폴더가 지워졌습니다"),
                 None => {}
             }
         }
@@ -527,25 +528,33 @@ impl App {
         self.stale = true;
     }
 
+    /// 리눅스에서 파일이 들어 있는 폴더를 살핀다
+    fn watch_files(&mut self, dir: PathBuf, files: Vec<String>) {
+        let Some(w) = self.watch.clone().filter(|_| cfg!(target_os = "linux")) else { return };
+        self.job(
+            false,
+            move || lock(&w).files(&dir, files.iter().map(String::as_str)).then_some(dir),
+            |app, new| {
+                // 폴더를 살피기 시작하기 전에 생긴 파일을 놓치지 않는다
+                let Some(d) = new else { return };
+                if let Some(t) =
+                    app.trees.iter().filter(|t| d.starts_with(&t.path)).max_by_key(|t| t.path.as_os_str().len())
+                {
+                    app.dirty(Dirty::Tree(t.path.clone()));
+                }
+            },
+        );
+    }
+
     fn set_status(&mut self, p: &Path, s: Status) {
-        let watch = self.watch.clone().filter(|_| cfg!(target_os = "linux"));
-        if let Some(w) = watch {
-            let (dir, files) = (p.to_path_buf(), s.files.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
-            self.job(
-                false,
-                move || lock(&w).files(&dir, files.iter().map(String::as_str)).then_some(dir),
-                |app, new| {
-                    // 폴더를 살피기 시작하기 전에 생긴 파일을 놓치지 않는다
-                    if let Some(d) = new {
-                        app.dirty(Dirty::Tree(d));
-                    }
-                },
-            );
-        }
+        self.watch_files(p.to_path_buf(), s.files.iter().map(|c| c.path.clone()).collect());
         let Some(t) = self.trees.iter_mut().find(|t| t.path == p) else { return };
-        let mine = self.cur.id == Id::Tree(p.into()) || self.cur.dir.starts_with(p) && self.cur.dir != p;
+        let sub = matches!(self.cur.id, Id::Submodule(_)) && self.cur.dir.starts_with(p);
+        let mine = self.cur.id == Id::Tree(p.into());
         if t.status.as_ref() == Some(&s) {
-            if mine {
+            if sub {
+                self.reload_submodule();
+            } else if mine {
                 self.sync();
             }
             return;
@@ -557,12 +566,11 @@ impl App {
         let before = t.status.replace(s.clone());
         self.sort();
         self.stale = true;
+        if sub {
+            return self.reload_submodule();
+        }
         if !mine {
             return;
-        }
-        if self.cur.id != Id::Tree(p.into()) {
-            // 열어 둔 서브모듈은 자기 상태를 따로 읽는다
-            return self.load_changes();
         }
         self.tell_ty(before.map(|b| b.files).unwrap_or_default(), &s.files);
         self.set_changes(s.files);
@@ -573,6 +581,19 @@ impl App {
                 self.load_all();
             }
         }
+    }
+
+    /// 서브모듈은 바깥 저장소의 상태에 무엇이 바뀌었는지 나오지 않으므로 통째로 다시 읽는다
+    fn reload_submodule(&mut self) {
+        self.fetch(
+            |d| (git::line(d, &["rev-parse", "HEAD"]), git::refs(d)),
+            |app, (head, refs)| {
+                if let (Ok(h), Ok(r)) = (head, refs) {
+                    (app.cur.head, app.cur.refs) = (h, Some(r));
+                    app.load();
+                }
+            },
+        );
     }
 
     /// 상태가 달라진 파일을 ty에 알린다
@@ -670,13 +691,13 @@ impl App {
                     app.against = bases.first().cloned();
                 }
                 let moved = app.tips() != tips_of(&r, app.against.as_deref());
-                app.refs = r;
+                let old = std::mem::replace(&mut app.refs, r);
                 app.stale = true;
                 if !app.refs_ready || moved {
                     app.refs_ready = true;
                     app.load_base();
                 }
-                app.follow_ref();
+                app.follow_ref(&old);
                 app.load_ahead();
                 if app.folds.contains("g") {
                     app.load_history();
@@ -686,10 +707,11 @@ impl App {
     }
 
     /// 보고 있는 브랜치에 커밋이 더해지면 따라간다
-    fn follow_ref(&mut self) {
+    fn follow_ref(&mut self, old: &Refs) {
         let Id::Ref(k, n) = &self.cur.id else { return };
-        let hash = self.refs.of(*k).find(|r| r.name == *n).map(|r| r.hash.clone());
-        match hash {
+        let find = |r: &Refs| r.of(*k).find(|r| r.name == *n).map(|r| r.hash.clone());
+        let had = find(old).is_some();
+        match find(&self.refs) {
             Some(h) if Some(&h) != self.cur.rev.as_ref() => {
                 self.cur.rev = Some(h.clone());
                 self.cur.head = h;
@@ -697,7 +719,8 @@ impl App {
                 self.sync();
             }
             Some(_) => {}
-            None => self.say("보고 있던 브랜치가 지워졌습니다"),
+            None if had => self.say("보고 있던 브랜치가 지워졌습니다"),
+            None => {}
         }
     }
 
@@ -725,10 +748,13 @@ impl App {
         let dir = self.repo.dir.clone();
         self.job(
             false,
-            move || git::ahead_all(&dir, &of.0, &of.1),
-            |app, m| {
-                app.ahead = m;
-                app.stale = true;
+            move || (git::ahead_all(&dir, &of.0, &of.1), of),
+            |app, (m, of)| {
+                // 그사이 기준이 또 바뀌었으면 버린다
+                if app.ahead_of.as_ref() == Some(&of) {
+                    app.ahead = m;
+                    app.stale = true;
+                }
             },
         );
     }
@@ -754,10 +780,12 @@ impl App {
         let dir = self.repo.dir.clone();
         self.job(
             true,
-            move || git::history(&dir, &heads),
-            |app, r| {
-                app.history = Some(r.unwrap_or_default());
-                app.stale = true;
+            move || (git::history(&dir, &heads), heads),
+            |app, (r, heads)| {
+                if app.history_of == heads {
+                    app.history = Some(r.unwrap_or_default());
+                    app.stale = true;
+                }
             },
         );
     }
@@ -805,6 +833,9 @@ impl App {
         self.fetch(
             move |d| git::files(d, rev.as_deref()),
             |app, r| {
+                if let (Ok(l), Id::Submodule(_)) = (&r, &app.cur.id) {
+                    app.watch_files(app.cur.dir.clone(), l.clone());
+                }
                 app.cur.files = Load::from(r.map(Arc::new));
                 if app.find.as_ref().is_some_and(|f| f.wait) {
                     app.start_find();
@@ -840,6 +871,9 @@ impl App {
                     },
                     |app, r| match r {
                         Ok(l) => {
+                            if app.cur.id.live() {
+                                app.tell_ty(app.cur.changes.ok().cloned().unwrap_or_default(), &l);
+                            }
                             app.set_changes(l);
                             app.show_first();
                         }
@@ -954,6 +988,7 @@ impl App {
             if self.against != s.against && s.against.as_ref().is_none_or(|a| self.bases().contains(a)) {
                 self.against = s.against;
                 self.load_base();
+                self.load_ahead();
             }
             self.tab = s.tab;
             self.commit = s.commit;
@@ -1050,6 +1085,7 @@ impl App {
         let bases = self.bases();
         if self.refs_ready && self.against.as_ref().is_none_or(|a| !bases.contains(a)) {
             self.against = bases.first().cloned();
+            self.load_ahead();
         }
         self.view = None;
         self.commit = None;
@@ -1197,11 +1233,9 @@ impl App {
                 self.against = Some(b);
                 self.load_base();
                 self.load_ahead();
-                if !self.view.as_ref().is_some_and(View::all) {
-                    self.show(Mode::All, None, None);
-                } else {
-                    self.sync();
-                }
+                // 읽던 파일이 새 기준에서도 바뀐 파일이면 그대로 이어서 보여 준다
+                let at = self.view.as_ref().filter(|v| v.all()).and_then(View::anchor);
+                self.show(Mode::All, at, None);
             }
         }
     }

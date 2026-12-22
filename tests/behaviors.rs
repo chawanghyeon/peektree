@@ -557,7 +557,41 @@ fn back_returns_across_worktrees_menus_and_places() {
     assert_eq!(s.text(), before);
 }
 
+/// 기준을 바꿨다가 돌아오면 브랜치의 앞섬과 뒤처짐도 그 기준으로 센 값이다
+#[test]
+fn back_returns_the_distance_from_the_base() {
+    let r = Repo::new();
+    git(&r.root, &["branch", "staging"]);
+    commit(&r.root, "하나");
+    commit(&r.root, "둘");
+    let mut s = Screen::open(&r.root);
+    assert!(row(&s, "main ").contains("2↑"), "{}", s.text());
+    s.click("전체 diff");
+    s.click(" main ");
+    s.click("Git");
+    assert!(row(&s, "staging ").contains("2↓"), "{}", s.text());
+    s.key(KeyCode::Backspace, NONE);
+    s.click("Git");
+    assert!(row(&s, "main ").contains("2↑"), "{}", s.text());
+}
 
+/// 전체 diff에서 기준을 바꿔도 읽던 파일이 그대로 나온다
+#[test]
+fn changing_the_base_keeps_the_file() {
+    let r = Repo::new();
+    git(&r.root, &["branch", "staging"]);
+    write(&r.root, "aaa.py", &long(60));
+    commit(&r.root, "main의 파일");
+    for i in 0..5 {
+        write(&r.root, &format!("f{i}.py"), &long(60));
+    }
+    let mut s = Screen::open(&r.root);
+    s.click("전체 diff");
+    s.click("f3.py");
+    assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
+    s.click(" main ");
+    assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
+}
 
 /// 조금만 넘치는 목록을 내려도 위에 고정한 줄이 모두 남는다
 #[test]
@@ -589,6 +623,25 @@ fn counts_match_the_painted_lines() {
     s.sees(&format!("수정 +{}", painted(theme::ADD_BG)));
 }
 
+/// 열어 둔 서브모듈에서 고친 것도 따라 바뀐다
+#[test]
+fn an_open_submodule_follows_edits() {
+    let r = Repo::new();
+    let sub = Repo::new();
+    git(&r.root, &["submodule", "add", "-q", sub.root.to_str().unwrap(), "libs/kit"]);
+    commit(&r.root, "서브모듈");
+    let mut s = Screen::sized(&r.root, 160, 40, true);
+    s.click("▸ 서브모듈");
+    s.click("libs/kit");
+    s.sees("미커밋 0");
+    write(&r.root, "libs/kit/one.py", "a = 1\n");
+    until(&mut s, "첫 파일", |s| s.text().contains("one.py") && s.text().contains("미커밋 1"));
+    write(&r.root, "libs/kit/two.py", "b = 1\n");
+    until(&mut s, "둘째 파일", |s| s.text().contains("two.py") && s.text().contains("미커밋 2"));
+    git(&r.root.join("libs/kit"), &["switch", "-qc", "work"]);
+    commit(&r.root.join("libs/kit"), "서브모듈의 커밋");
+    until(&mut s, "커밋", |s| s.text().contains("미커밋 0") && s.text().contains("커밋 1"));
+}
 
 /// 돌아온 자리에서는 왼쪽 목록도 떠날 때 보던 줄에 있다
 #[test]

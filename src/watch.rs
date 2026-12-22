@@ -41,7 +41,8 @@ impl Shared {
                 (self.common.clone(), first.into_owned())
             };
             return match name.as_str() {
-                "index" => self.gits.get(&dir).cloned().map(Dirty::Tree),
+                // modules에는 서브모듈의 git 폴더가 있다
+                "index" | "modules" => self.gits.get(&dir).cloned().map(Dirty::Tree),
                 "HEAD" | "refs" | "packed-refs" | "logs" | "gitdir" => Some(Dirty::Repo),
                 _ => None,
             };
@@ -104,7 +105,7 @@ impl Watch {
         if cfg!(target_os = "linux") {
             // 리눅스는 폴더마다 하나씩 살펴야 하므로 git이 아는 폴더만 고른다
             self.add(&common, false);
-            for d in ["refs", "logs"] {
+            for d in ["refs", "logs", "modules"] {
                 self.add(&common.join(d), true);
             }
             self.add(&common.join("worktrees"), false);
@@ -209,6 +210,8 @@ mod tests {
             ("/r/.git/worktrees/a/HEAD", Some(Dirty::Repo)),
             ("/r/.git/worktrees/b", Some(Dirty::Repo)),
             ("/r/.git/refs/stash", Some(Dirty::Repo)),
+            ("/r/.git/modules/kit/index", tree("/r")),
+            ("/r/.git/worktrees/a/modules/kit/HEAD", tree("/r/w/a")),
             ("/r/.git/objects/12/34", None),
             ("/r/w/a/uv.lock", tree("/r/w/a")),
             ("/r/sub/.git/index", None),
