@@ -18,8 +18,9 @@ fn index(s: &Screen, t: &str) -> usize {
     s.lines().iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("“{t}” 줄이 없음\n{}", s.text()))
 }
 
-fn has_ty() -> bool {
-    peektree::lsp::find_ty(Path::new("/x"), Path::new("/x")).is_some()
+fn need_ty() {
+    let ty = peektree::lsp::find_ty(Path::new("/x"), Path::new("/x"));
+    assert!(ty.is_some(), "이 시험에는 ty가 필요합니다: uv tool install ty");
 }
 
 fn long(n: usize) -> String {
@@ -232,9 +233,7 @@ fn b09_edits_appear_and_the_reading_place_stays() {
 
 #[test]
 fn b10_24_names_lead_to_definitions_and_uses_and_back() {
-    if !has_ty() {
-        return;
-    }
+    need_ty();
     let r = Repo::new();
     write(&r.root, "pyproject.toml", "[project]\nname = \"app\"\nversion = \"0\"\nrequires-python = \">=3.11\"\n");
     write(&r.root, "src/app/__init__.py", "");
@@ -274,9 +273,7 @@ fn b10_24_names_lead_to_definitions_and_uses_and_back() {
 
 #[test]
 fn b11_13_packages_come_from_the_main_folder_and_missing_names_are_told() {
-    if !has_ty() {
-        return;
-    }
+    need_ty();
     let r = Repo::new();
     let v = if cfg!(windows) { ".venv/Lib/site-packages" } else { ".venv/lib/python3.11/site-packages" };
     write(&r.root, ".venv/pyvenv.cfg", "home = /usr/bin\nversion_info = 3.11.0\n");
