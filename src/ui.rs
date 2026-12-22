@@ -801,7 +801,8 @@ impl Ui {
     }
 
     fn key(&mut self, app: &mut App, k: KeyEvent) {
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        // Cmd를 알려 주는 터미널에서는 Cmd+P도 듣는다
+        let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER);
         app.tip = None;
         if ctrl && matches!(k.code, KeyCode::Char('c' | 'ㅊ')) {
             app.quit = true;

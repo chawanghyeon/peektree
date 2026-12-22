@@ -184,7 +184,7 @@ fn b08_files_are_found_by_part_of_their_name_changed_first() {
     s.sees("LIMIT = 3");
     assert_eq!(s.app.tab, Tab::Files);
     s.sees("❯");
-    s.key(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    s.key(KeyCode::Char('p'), KeyModifiers::SUPER);
     s.typed("ZZ_");
     s.key(KeyCode::Enter, NONE);
     assert_eq!(s.app.tab, Tab::Changes);
