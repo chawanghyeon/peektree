@@ -1,0 +1,858 @@
+//! 설치된 git을 읽기 전용으로 부르고 답을 해석한다.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::UNIX_EPOCH;
+
+pub type Res<T> = Result<T, String>;
+
+/// git에 넘길 명령. 저장소의 잠금 파일을 만들지 않게 해 에이전트의 작업을 방해하지 않는다.
+pub fn command(dir: &Path) -> Command {
+    let mut c = Command::new("git");
+    c.current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped());
+    // git 훅이나 다른 git 명령 안에서 실행되면 이 값들이 엉뚱한 저장소를 가리킨다
+    for k in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"] {
+        c.env_remove(k);
+    }
+    c
+}
+
+pub fn run(dir: &Path, args: &[&str]) -> Res<Vec<u8>> {
+    let o = command(dir).args(args).output().map_err(|e| {
+        if dir.is_dir() {
+            format!("git을 실행하지 못했습니다: {e}")
+        } else {
+            format!("{} 폴더가 없습니다", dir.display())
+        }
+    })?;
+    if o.status.success() {
+        return Ok(o.stdout);
+    }
+    let e = String::from_utf8_lossy(&o.stderr);
+    Err(e.lines().next().unwrap_or("git이 이유 없이 실패했습니다").to_string())
+}
+
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+pub fn line(dir: &Path, args: &[&str]) -> Res<String> {
+    Ok(text(run(dir, args)?).trim_end().to_string())
+}
+
+/// NUL로 끝나는 항목들
+fn zero(s: &str) -> impl Iterator<Item = &str> {
+    s.split('\0').filter(|x| !x.is_empty())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repo {
+    /// 메인 폴더. 메인 폴더가 없는 bare 저장소면 저장소 폴더
+    pub dir: PathBuf,
+    /// 워크트리들이 함께 쓰는 .git 폴더
+    pub common: PathBuf,
+    pub name: String,
+}
+
+pub fn open(at: &Path) -> Res<Repo> {
+    if !at.is_dir() {
+        return Err(format!("{} 폴더가 없습니다", at.display()));
+    }
+    let common = line(at, &["rev-parse", "--git-common-dir"])
+        .map_err(|_| format!("{}은(는) git 저장소가 아닙니다", at.display()))?;
+    let common = canon(&at.join(common));
+    let list = worktrees(at)?;
+    let dir = list.first().map_or_else(|| at.to_path_buf(), |w| w.path.clone());
+    let name = base_name(&dir).trim_end_matches(".git").to_string();
+    Ok(Repo { dir, common, name })
+}
+
+/// 심볼릭 링크를 푼 경로. Windows의 `\\?\` 앞부분은 git과 ty가 모르므로 뗀다.
+pub fn canon(p: &Path) -> PathBuf {
+    let c = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    match c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(s) if !s.starts_with("UNC") => PathBuf::from(s),
+        _ => c,
+    }
+}
+
+pub fn base_name(p: &Path) -> String {
+    p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    /// 목록에 보이는 이름
+    pub name: String,
+    pub head: String,
+    pub branch: Option<String>,
+    pub main: bool,
+    pub bare: bool,
+    pub status: Option<Status>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub files: Vec<Change>,
+    /// 마지막으로 고친 시각. 고친 파일이 없으면 마지막 커밋 시각 (초)
+    pub time: i64,
+    /// 많이 고친 폴더 두 개
+    pub top: Vec<String>,
+    /// 폴더가 지워졌거나 읽지 못한 이유
+    pub error: Option<String>,
+}
+
+pub fn worktrees(dir: &Path) -> Res<Vec<Worktree>> {
+    // -z는 2.36부터 있다. 그 전 버전은 줄로 나뉜 답을 준다
+    let out = run(dir, &["worktree", "list", "--porcelain", "-z"])
+        .or_else(|_| run(dir, &["worktree", "list", "--porcelain"]))?;
+    let mut list = parse_worktrees(&text(out));
+    short_names(&mut list);
+    Ok(list)
+}
+
+pub fn parse_worktrees(s: &str) -> Vec<Worktree> {
+    let sep = if s.contains('\0') { '\0' } else { '\n' };
+    let mut out: Vec<Worktree> = vec![];
+    for l in s.split(sep) {
+        let (k, v) = l.split_once(' ').unwrap_or((l, ""));
+        if k == "worktree" {
+            out.push(Worktree { path: PathBuf::from(v), main: out.is_empty(), ..Default::default() });
+        } else if let Some(w) = out.last_mut() {
+            match k {
+                "HEAD" if v.bytes().any(|b| b != b'0') => w.head = v.to_string(),
+                "branch" => w.branch = Some(v.strip_prefix("refs/heads/").unwrap_or(v).to_string()),
+                "bare" => w.bare = true,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// 에이전트가 붙인 긴 16진수 이름은 앞 8자리만 보인다. 이름이 겹치면 윗폴더를 붙여 구분한다.
+fn short_names(list: &mut [Worktree]) {
+    let short = |full: &str| {
+        let hex = full.bytes().rev().take_while(u8::is_ascii_hexdigit).count();
+        let head = full.len() - hex;
+        if hex > 12 && (head == 0 || full[..head].ends_with(['-', '_', '.'])) {
+            full[..head + 8].to_string()
+        } else {
+            full.to_string()
+        }
+    };
+    let full: Vec<String> = list.iter().map(|w| base_name(&w.path)).collect();
+    let mut n: HashMap<String, usize> = HashMap::new();
+    let mut m: HashMap<&str, usize> = HashMap::new();
+    for f in &full {
+        *n.entry(short(f)).or_default() += 1;
+        *m.entry(f).or_default() += 1;
+    }
+    for (w, f) in list.iter_mut().zip(&full) {
+        w.name = if n[&short(f)] == 1 {
+            short(f)
+        } else if m[f.as_str()] == 1 || w.main {
+            f.clone()
+        } else {
+            format!("{}/{f}", w.path.parent().map(base_name).unwrap_or_default())
+        };
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// 비교하는 한쪽 내용이 있는 곳
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    None,
+    Blob(String),
+    /// 워크트리에 있는 파일. 고친 시각과 크기로 달라졌는지 안다
+    Disk {
+        time: u64,
+        len: u64,
+    },
+    Submodule(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Change {
+    pub path: String,
+    pub old: Option<String>,
+    pub kind: Kind,
+    /// 더하고 뺀 줄 수. 아직 세지 않았거나 글자 파일이 아니면 None
+    pub lines: Option<(u32, u32)>,
+    pub a: Side,
+    pub b: Side,
+}
+
+/// 파일의 지금 상태를 값 하나로 나타낸다. 없는 파일이면 None
+pub fn disk(dir: &Path, path: &str) -> Side {
+    match dir.join(path).symlink_metadata() {
+        Ok(m) if m.is_dir() => Side::Submodule(String::new()),
+        Ok(m) => Side::Disk { time: mtime(&m), len: m.len() },
+        Err(_) => Side::None,
+    }
+}
+
+fn mtime(m: &std::fs::Metadata) -> u64 {
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
+}
+
+/// 커밋하지 않은 변경. 새 파일도 넣는다. 줄 수는 `count`가 따로 센다.
+pub fn status(dir: &Path) -> Res<Vec<Change>> {
+    let out = run(dir, &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--find-renames"])?;
+    let mut list = parse_status(&text(out));
+    list.retain_mut(|c| {
+        if c.kind != Kind::Deleted && !matches!(c.b, Side::Submodule(_)) {
+            c.b = disk(dir, &c.path);
+            // 목록을 받은 사이에 지워진 파일
+            if c.b == Side::None {
+                return false;
+            }
+        }
+        true
+    });
+    Ok(list)
+}
+
+pub fn parse_status(s: &str) -> Vec<Change> {
+    let mut out: Vec<Change> = vec![];
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut it = s.split('\0');
+    let none = Side::Disk { time: 0, len: 0 };
+    while let Some(e) = it.next() {
+        let mut push = |c: Change| {
+            // 색인에서만 뺀 파일은 삭제와 새 파일로 두 번 나온다. 내용이 바뀐 한 파일로 본다
+            if let Some(&i) = at.get(&c.path) {
+                let o: &mut Change = &mut out[i];
+                if o.kind == Kind::Deleted && c.kind == Kind::Added {
+                    (o.kind, o.b) = (Kind::Modified, c.b);
+                }
+                return;
+            }
+            at.insert(c.path.clone(), out.len());
+            out.push(c);
+        };
+        match e.as_bytes().first() {
+            Some(b'?') => {
+                // 끝이 /이면 안에 든 다른 저장소나 워크트리다
+                let p = &e[2..];
+                if !p.ends_with('/') {
+                    push(Change {
+                        path: p.into(),
+                        old: None,
+                        kind: Kind::Added,
+                        lines: None,
+                        a: Side::None,
+                        b: none.clone(),
+                    });
+                }
+            }
+            Some(b'1' | b'2') => {
+                let two = e.starts_with('2');
+                let f: Vec<&str> = e.splitn(if two { 10 } else { 9 }, ' ').collect();
+                let (xy, sub, mode, hash, path) = (f[1], f[2], f[3], f[6], f[f.len() - 1]);
+                let old = if two { it.next() } else { None };
+                let gone = xy.ends_with('D') || xy == "D.";
+                let new = mode == "000000" && !two;
+                if new && gone {
+                    continue;
+                }
+                // C는 복사다. 원래 파일이 그대로 있으므로 새 파일로 본다
+                let copy = two && f[8].starts_with('C');
+                let kind = if gone {
+                    Kind::Deleted
+                } else if new || copy {
+                    Kind::Added
+                } else if two {
+                    Kind::Renamed
+                } else {
+                    Kind::Modified
+                };
+                let subm = sub.starts_with('S');
+                let a = match kind {
+                    Kind::Added => Side::None,
+                    _ if subm => Side::Submodule(hash.into()),
+                    _ => Side::Blob(hash.into()),
+                };
+                let b = match kind {
+                    Kind::Deleted => Side::None,
+                    _ if subm => Side::Submodule(f[7].into()),
+                    _ => none.clone(),
+                };
+                // 이름을 바꾼 뒤 지웠으면 원래 이름이 지워진 것이다
+                let (path, old) = match (gone, old) {
+                    (true, Some(o)) => (o, None),
+                    (_, o) if kind == Kind::Renamed => (path, o),
+                    _ => (path, None),
+                };
+                push(Change { path: path.into(), old: old.map(Into::into), kind, lines: None, a, b });
+            }
+            Some(b'u') => {
+                // 병합 충돌. 내 쪽(stage 2)과 지금 파일을 비교한다
+                let f: Vec<&str> = e.splitn(11, ' ').collect();
+                let a = if f[8].bytes().all(|b| b == b'0') { Side::None } else { Side::Blob(f[8].into()) };
+                let kind = if a == Side::None { Kind::Added } else { Kind::Modified };
+                push(Change { path: f[10].into(), old: None, kind, lines: None, a, b: none.clone() });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 고친 파일의 시각 중 가장 늦은 것과 많이 고친 폴더를 구한다
+pub fn summary(dir: &Path, head: &str) -> Status {
+    let files = match status(dir) {
+        Ok(f) => f,
+        Err(e) => return Status { error: Some(e), ..Default::default() },
+    };
+    let mut time = 0;
+    let mut dirs: HashMap<&str, usize> = HashMap::new();
+    for c in &files {
+        time = time.max(match c.b {
+            Side::Disk { time, .. } => (time / 1_000_000_000) as i64,
+            // 지운 파일은 시각이 없으므로 들어 있던 폴더의 시각을 쓴다
+            _ => dir
+                .join(&c.path)
+                .parent()
+                .and_then(|p| p.metadata().ok())
+                .map_or(0, |m| (mtime(&m) / 1_000_000_000) as i64),
+        });
+        *dirs.entry(c.path.rsplit_once('/').map_or("", |x| x.0)).or_default() += 1;
+    }
+    if time == 0 && !head.is_empty() {
+        time = line(dir, &["show", "-s", "--format=%ct", head]).ok().and_then(|t| t.parse().ok()).unwrap_or(0);
+    }
+    let mut top: Vec<_> = dirs.into_iter().filter(|d| !d.0.is_empty()).collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let top = top.into_iter().take(2).map(|d| d.0.to_string()).collect();
+    Status { files, time, top, error: None }
+}
+
+/// 아직 줄 수를 모르는 파일의 줄 수를 채운다
+pub fn count(dir: &Path, head: &str, list: &mut [Change]) {
+    let base = if head.is_empty() { empty_tree(dir) } else { head.to_string() };
+    let mut args = DIFF.to_vec();
+    args.extend(["--numstat", &base, "--"]);
+    let n = run(dir, &args).map(|o| parse_diff(&text(o)).1).unwrap_or_default();
+    for c in list {
+        c.lines = match n.get(&c.path) {
+            Some(n) => *n,
+            None if c.kind == Kind::Added => disk_lines(&dir.join(&c.path)).map(|n| (n, 0)),
+            None => c.lines,
+        };
+    }
+}
+
+/// 글자 파일의 줄 수
+fn disk_lines(p: &Path) -> Option<u32> {
+    if p.symlink_metadata().ok()?.is_symlink() {
+        return Some(1);
+    }
+    let b = std::fs::read(p).ok()?;
+    (!binary(&b)).then(|| {
+        (b.iter().filter(|&&c| c == b'\n').count() + usize::from(b.last().is_some_and(|&c| c != b'\n'))) as u32
+    })
+}
+
+/// git과 같은 기준: 앞쪽 8000바이트 안에 NUL이 있으면 글자 파일이 아니다
+pub fn binary(b: &[u8]) -> bool {
+    b[..b.len().min(8000)].contains(&0)
+}
+
+const DIFF: [&str; 7] =
+    ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-z", "--ignore-submodules=dirty"];
+
+type Lines = HashMap<String, Option<(u32, u32)>>;
+
+/// `git diff --raw --numstat -z`의 답
+pub fn parse_diff(s: &str) -> (Vec<Change>, Lines) {
+    let (mut list, mut n): (Vec<Change>, Lines) = (vec![], HashMap::new());
+    let mut it = s.split('\0');
+    while let Some(e) = it.next() {
+        if let Some(r) = e.strip_prefix(':') {
+            let f: Vec<&str> = r.split(' ').collect();
+            let (Some(&[ma, mb, ha, hb, st]), Some(p)) = (f.get(..5).and_then(|f| f.first_chunk()), it.next()) else {
+                break;
+            };
+            let side = |mode: &str, h: &str| match mode {
+                "000000" => Side::None,
+                "160000" => Side::Submodule(h.into()),
+                _ if h.bytes().all(|b| b == b'0') => Side::Disk { time: 0, len: 0 },
+                _ => Side::Blob(h.into()),
+            };
+            let (a, b) = (side(ma, ha), side(mb, hb));
+            let kind = match st.as_bytes()[0] {
+                b'A' => Kind::Added,
+                b'D' => Kind::Deleted,
+                b'R' => Kind::Renamed,
+                _ => Kind::Modified,
+            };
+            let two = matches!(st.as_bytes()[0], b'R' | b'C');
+            let (path, old) = if two { (it.next().unwrap_or(p), Some(p.to_string())) } else { (p, None) };
+            // 충돌한 파일은 U와 M으로 두 번 나온다
+            if st == "U" {
+                continue;
+            }
+            list.push(Change { path: path.into(), old, kind, lines: None, a, b });
+        } else if let Some((a, r)) = e.split_once('\t')
+            && let Some((d, p)) = r.split_once('\t')
+        {
+            let v = a.parse().ok().zip(d.parse().ok());
+            let p = if p.is_empty() {
+                it.next();
+                it.next().unwrap_or("")
+            } else {
+                p
+            };
+            n.insert(p.to_string(), v);
+        }
+    }
+    for c in &mut list {
+        c.lines = n.get(&c.path).copied().flatten();
+    }
+    (list, n)
+}
+
+fn empty_tree(dir: &Path) -> String {
+    let sha256 = line(dir, &["rev-parse", "--show-object-format"]).is_ok_and(|f| f == "sha256");
+    if sha256 {
+        "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321".into()
+    } else {
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into()
+    }
+}
+
+/// `from`부터 `to`까지의 변경. `to`가 없으면 워크트리의 지금 상태까지이고 새 파일도 넣는다.
+pub fn diff(dir: &Path, from: &str, to: Option<&str>) -> Res<Vec<Change>> {
+    let mut args = DIFF.to_vec();
+    args.extend(["--raw", "--no-abbrev", "--numstat", from]);
+    args.extend(to);
+    args.push("--");
+    let mut list = parse_diff(&text(run(dir, &args)?)).0;
+    if to.is_none() {
+        let new = text(run(dir, &["ls-files", "-z", "--others", "--exclude-standard"])?);
+        let at: HashMap<String, usize> = list.iter().enumerate().map(|(i, c)| (c.path.clone(), i)).collect();
+        for p in zero(&new).filter(|p| !p.ends_with('/')) {
+            match at.get(p) {
+                // 기준에는 있고 지금은 색인에서 빠진 파일
+                Some(&i) => (list[i].kind, list[i].b, list[i].lines) = (Kind::Modified, disk(dir, p), None),
+                None => list.push(Change {
+                    path: p.into(),
+                    old: None,
+                    kind: Kind::Added,
+                    lines: disk_lines(&dir.join(p)).map(|n| (n, 0)),
+                    a: Side::None,
+                    b: Side::None,
+                }),
+            }
+        }
+        for c in &mut list {
+            if c.kind != Kind::Deleted && !matches!(c.b, Side::Submodule(_)) {
+                c.b = disk(dir, &c.path);
+            }
+        }
+        list.retain(|c| c.kind == Kind::Deleted || c.b != Side::None);
+    }
+    list.sort_by(|a, b| order(&a.path, &b.path));
+    Ok(list)
+}
+
+/// 폴더를 파일보다 먼저 두는 순서
+pub fn order(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut x, mut y) = (a.split('/').peekable(), b.split('/').peekable());
+    loop {
+        let (Some(u), Some(v)) = (x.next(), y.next()) else { return a.cmp(b) };
+        let o = x.peek().is_none().cmp(&y.peek().is_none()).then(u.cmp(v));
+        if o.is_ne() {
+            return o;
+        }
+    }
+}
+
+/// 커밋 하나의 변경. 병합 커밋은 첫 부모와 비교한다.
+pub fn commit_diff(dir: &Path, hash: &str) -> Res<Vec<Change>> {
+    let p = line(dir, &["rev-list", "--parents", "-n1", hash, "--"])?;
+    let from = p.split(' ').nth(1).map_or_else(|| empty_tree(dir), Into::into);
+    diff(dir, &from, Some(hash))
+}
+
+/// stash에 넣어 둔 변경. 새 파일은 세 번째 부모에 따로 들어 있다.
+pub fn stash_diff(dir: &Path, hash: &str) -> Res<Vec<Change>> {
+    let p = line(dir, &["rev-list", "--parents", "-n1", hash, "--"])?;
+    let p: Vec<&str> = p.split(' ').collect();
+    let mut list = diff(dir, p.get(1).ok_or("stash의 시작 커밋을 찾지 못했습니다")?, Some(hash))?;
+    if let Some(new) = p.get(3) {
+        list.extend(diff(dir, &empty_tree(dir), Some(new))?);
+        list.sort_by(|a, b| order(&a.path, &b.path));
+    }
+    Ok(list)
+}
+
+/// 읽을 수 있는 모든 파일. `rev`가 없으면 워크트리의 지금 파일이고, 새 파일은 넣고 지운 파일은 뺀다.
+pub fn files(dir: &Path, rev: Option<&str>) -> Res<Vec<String>> {
+    let out = match rev {
+        Some(r) => run(dir, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", r])?,
+        None => run(dir, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?,
+    };
+    let out = text(out);
+    let mut list: Vec<String> = zero(&out).filter(|p| !p.ends_with('/')).map(Into::into).collect();
+    if rev.is_none() {
+        let gone = text(run(dir, &["ls-files", "-z", "--deleted"])?);
+        let gone: std::collections::HashSet<&str> = zero(&gone).collect();
+        list.retain(|p| !gone.contains(p.as_str()));
+    }
+    list.sort_by(|a, b| order(a, b));
+    list.dedup();
+    Ok(list)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RefKind {
+    Local,
+    Remote,
+    Tag,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ref {
+    pub kind: RefKind,
+    pub name: String,
+    pub hash: String,
+    pub time: i64,
+    pub subject: String,
+    /// 기준 브랜치보다 앞서고 뒤처진 커밋 수
+    pub ahead: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stash {
+    pub name: String,
+    pub hash: String,
+    pub base: String,
+    pub time: i64,
+    pub subject: String,
+    pub files: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Submodule {
+    pub path: String,
+    pub hash: String,
+    /// 파일을 받아 와 읽을 수 있는지
+    pub ready: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Refs {
+    pub refs: Vec<Ref>,
+    pub stash: Vec<Stash>,
+    pub subs: Vec<Submodule>,
+}
+
+impl Refs {
+    pub fn of(&self, k: RefKind) -> impl Iterator<Item = &Ref> {
+        self.refs.iter().filter(move |r| r.kind == k)
+    }
+
+    /// 전체 diff의 기준으로 고를 수 있는 이름. 앞에 있는 것이 처음 기준이다.
+    pub fn bases(&self) -> Vec<String> {
+        let has = |n: &str| self.refs.iter().any(|r| r.kind != RefKind::Tag && branch_name(r) == n);
+        ["staging", "main", "master"].into_iter().filter(|n| has(n)).map(Into::into).collect()
+    }
+
+    /// 이름이 같은 로컬과 원격 브랜치의 커밋들
+    pub fn tips(&self, name: &str) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .refs
+            .iter()
+            .filter(|r| r.kind != RefKind::Tag && branch_name(r) == name)
+            .map(|r| r.hash.clone())
+            .collect();
+        v.dedup();
+        v
+    }
+}
+
+/// origin/main이면 main
+fn branch_name(r: &Ref) -> &str {
+    match r.kind {
+        RefKind::Remote => r.name.split_once('/').map_or(&r.name, |x| x.1),
+        _ => &r.name,
+    }
+}
+
+pub fn refs(dir: &Path) -> Res<Refs> {
+    const F: &str = "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(creatordate:unix)%1f%(symref)%1f%(contents:subject)%00";
+    let out = text(run(dir, &["for-each-ref", F, "refs/heads", "refs/remotes", "refs/tags"])?);
+    let mut r = Refs { refs: parse_refs(&out), ..Default::default() };
+    let st = text(run(dir, &["stash", "list", "-z", "--format=%gd%x1f%H%x1f%P%x1f%ct%x1f%gs"]).unwrap_or_default());
+    for e in zero(&st) {
+        let f: Vec<&str> = e.splitn(5, '\x1f').collect();
+        if let [name, hash, ps, time, subject] = f[..] {
+            r.stash.push(Stash {
+                name: name.into(),
+                hash: hash.into(),
+                base: ps.split(' ').next().unwrap_or("").into(),
+                time: time.parse().unwrap_or(0),
+                subject: subject.into(),
+                files: stash_diff(dir, hash).map_or(0, |l| l.len()),
+            });
+        }
+    }
+    let ix = text(run(dir, &["ls-files", "-z", "--stage"]).unwrap_or_default());
+    for e in zero(&ix).filter(|e| e.starts_with("160000 ")) {
+        if let Some((m, path)) = e.split_once('\t') {
+            let ready = dir.join(path).join(".git").exists();
+            r.subs.push(Submodule { path: path.into(), hash: m.split(' ').nth(1).unwrap_or("").into(), ready });
+        }
+    }
+    Ok(r)
+}
+
+pub fn parse_refs(s: &str) -> Vec<Ref> {
+    let mut out = vec![];
+    for e in s.split('\0').map(|e| e.trim_start_matches(['\n', '\r'])) {
+        let f: Vec<&str> = e.splitn(6, '\x1f').collect();
+        let [name, hash, peeled, time, sym, subject] = f[..] else { continue };
+        // origin/HEAD는 다른 브랜치를 가리키기만 한다
+        if !sym.is_empty() {
+            continue;
+        }
+        let (kind, name) = if let Some(n) = name.strip_prefix("refs/heads/") {
+            (RefKind::Local, n)
+        } else if let Some(n) = name.strip_prefix("refs/remotes/") {
+            (RefKind::Remote, n)
+        } else {
+            (RefKind::Tag, name.strip_prefix("refs/tags/").unwrap_or(name))
+        };
+        out.push(Ref {
+            kind,
+            name: name.into(),
+            hash: if peeled.is_empty() { hash } else { peeled }.into(),
+            time: time.parse().unwrap_or(0),
+            subject: subject.into(),
+            ahead: None,
+        });
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.time));
+    out
+}
+
+/// 기준보다 앞서고 뒤처진 커밋 수
+pub fn ahead(dir: &Path, base: &[String], hash: &str) -> Option<(u32, u32)> {
+    let b = base.first()?;
+    // 로컬과 원격 중 이 브랜치에 가까운 쪽을 기준으로 삼는다
+    base.iter()
+        .map(|b| line(dir, &["rev-list", "--left-right", "--count", &format!("{b}...{hash}"), "--"]).ok())
+        .chain((b == hash).then_some(None))
+        .flatten()
+        .filter_map(|l| {
+            let (x, y) = l.split_once('\t')?;
+            Some((y.parse().ok()?, x.parse().ok()?))
+        })
+        .min_by_key(|(a, b): &(u32, u32)| a + b)
+}
+
+/// 기준 브랜치에서 갈라진 커밋
+pub fn merge_base(dir: &Path, base: &[String], head: &str) -> Option<String> {
+    let mut args = vec!["merge-base", head];
+    args.extend(base.iter().map(String::as_str));
+    line(dir, &args).ok().filter(|s| !s.is_empty()).map(|s| s.lines().next().unwrap_or("").to_string())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub time: i64,
+    pub subject: String,
+    /// 바뀐 파일 수. 병합 커밋은 세지 않는다
+    pub files: Option<usize>,
+}
+
+/// 기준 브랜치 이후의 커밋
+pub fn commits(dir: &Path, base: &[String], head: &str) -> Res<Vec<Commit>> {
+    let mut args = vec![
+        "log",
+        "-z",
+        "--raw",
+        "--no-abbrev",
+        "-M",
+        "--no-color",
+        "--format=%x1e%H%x1f%P%x1f%ct%x1f%s",
+        head,
+        "--not",
+    ];
+    args.extend(base.iter().map(String::as_str));
+    args.push("--");
+    Ok(parse_log(&text(run(dir, &args)?)))
+}
+
+fn parse_log(s: &str) -> Vec<Commit> {
+    let mut out = vec![];
+    for e in s.split('\x1e').skip(1) {
+        let mut it = e.split('\0');
+        let Some(mut c) = it.next().and_then(parse_commit) else { continue };
+        let mut n = 0;
+        while let Some(x) = it.next() {
+            if let Some(r) = x.trim_start_matches('\n').strip_prefix(':') {
+                n += 1;
+                it.next();
+                if r.rsplit(' ').next().is_some_and(|s| s.starts_with(['R', 'C'])) {
+                    it.next();
+                }
+            }
+        }
+        c.files = (c.parents.len() < 2).then_some(n);
+        out.push(c);
+    }
+    out
+}
+
+fn parse_commit(s: &str) -> Option<Commit> {
+    let f: Vec<&str> = s.splitn(4, '\x1f').collect();
+    let [h, p, t, sub] = f[..] else { return None };
+    Some(Commit {
+        hash: h.into(),
+        parents: p.split(' ').filter(|x| !x.is_empty()).map(Into::into).collect(),
+        time: t.parse().unwrap_or(0),
+        subject: sub.trim_end().into(),
+        files: None,
+    })
+}
+
+/// 커밋 그래프에 필요한 커밋들. 찾는 커밋이 모두 나오고 몇 개 더 읽으면 멈춘다.
+pub fn history(dir: &Path, heads: &[String]) -> Res<Vec<Commit>> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut want: std::collections::HashSet<&str> =
+        heads.iter().map(String::as_str).filter(|h| !h.is_empty()).collect();
+    if want.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut c = command(dir);
+    c.args([
+        "log",
+        "-z",
+        "--topo-order",
+        "--no-color",
+        "--ignore-missing",
+        "--format=%H%x1f%P%x1f%ct%x1f%s",
+        "--stdin",
+    ]);
+    let mut p = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+    if let Some(mut i) = p.stdin.take() {
+        // git이 먼저 끝났으면 아래에서 빈 답을 받는다
+        let _ = i.write_all(want.iter().fold(String::new(), |s, h| s + h + "\n").as_bytes());
+    }
+    let mut out = vec![];
+    let mut more = 6;
+    if let Some(o) = p.stdout.take() {
+        for e in BufReader::new(o).split(0).map_while(Result::ok) {
+            let Some(c) = parse_commit(&text(e)) else { continue };
+            want.remove(c.hash.as_str());
+            out.push(c);
+            if want.is_empty() {
+                more -= 1;
+                if more == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = p.kill();
+    let _ = p.wait();
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_tells_apart_added_modified_deleted_and_renamed() {
+        let h = "a".repeat(40);
+        let z = "0".repeat(40);
+        let s = [
+            format!("1 .M N... 100644 100644 100644 {h} {h} src/a b.py"),
+            format!("1 A. N... 000000 100644 100644 {z} {h} new.py"),
+            format!("1 .D N... 100644 100644 000000 {h} {h} gone.py"),
+            format!("2 R. N... 100644 100644 100644 {h} {h} R090 to.py"),
+            "from.py".into(),
+            format!("1 D. N... 100644 000000 000000 {h} {z} back.py"),
+            "? back.py".into(),
+            "? nested/repo/".into(),
+            "? 새 파일.py".into(),
+            format!("1 AD N... 000000 100644 000000 {z} {h} never.py"),
+        ]
+        .join("\0");
+        let got: Vec<_> = parse_status(&s).into_iter().map(|c| (c.path, c.kind, c.old)).collect();
+        assert_eq!(
+            got,
+            [
+                ("src/a b.py".into(), Kind::Modified, None),
+                ("new.py".into(), Kind::Added, None),
+                ("gone.py".into(), Kind::Deleted, None),
+                ("to.py".into(), Kind::Renamed, Some("from.py".into())),
+                ("back.py".into(), Kind::Modified, None),
+                ("새 파일.py".into(), Kind::Added, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn diff_reads_names_and_line_counts() {
+        let (h, z) = ("b".repeat(40), "0".repeat(40));
+        let s = format!(
+            ":100644 100644 {h} {z} M\0a.py\0:100644 100644 {h} {h} R080\0old.py\0new.py\0:000000 100644 {z} {h} A\0x.bin\0\
+             3\t1\ta.py\0002\t0\t\0old.py\0new.py\0-\t-\tx.bin\0"
+        );
+        let (l, _) = parse_diff(&s);
+        assert_eq!(
+            l.iter().map(|c| (c.path.as_str(), c.lines)).collect::<Vec<_>>(),
+            [("a.py", Some((3, 1))), ("new.py", Some((2, 0))), ("x.bin", None)]
+        );
+        assert_eq!(l[1].old.as_deref(), Some("old.py"));
+        assert_eq!(l[0].b, Side::Disk { time: 0, len: 0 });
+    }
+
+    #[test]
+    fn long_agent_names_are_shortened_and_same_names_get_their_parent() {
+        let s = ["/r/app", "/r/w/agent-a388bb8d780b9f809", "/r/x/app", "/r/y/next", "/r/z/next"]
+            .map(|p| format!("worktree {p}\nHEAD 1234\ndetached\n"))
+            .join("\n");
+        let mut l = parse_worktrees(&s);
+        short_names(&mut l);
+        assert_eq!(
+            l.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
+            ["app", "agent-a388bb8d", "x/app", "y/next", "z/next"]
+        );
+        assert!(l[0].main && !l[1].main);
+    }
+
+    #[test]
+    fn folders_come_before_files() {
+        let mut v = ["b.py", "a/z.py", "a/b/c.py", "a.py", "a/a.py"];
+        v.sort_by(|a, b| order(a, b));
+        assert_eq!(v, ["a/b/c.py", "a/a.py", "a/z.py", "a.py", "b.py"]);
+    }
+}

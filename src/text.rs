@@ -1,0 +1,252 @@
+//! 화면에 놓을 글자. 줄의 위치, 문법 색, 칸 수와 줄바꿈을 다룬다.
+
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+/// 문법에 따른 글자의 종류. 색은 `theme`이 정한다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Tok {
+    #[default]
+    Plain,
+    Variable,
+    Parameter,
+    Myself,
+    Function,
+    Builtin,
+    Type,
+    Constant,
+    Keyword,
+    Control,
+    String,
+    Escape,
+    Number,
+    Comment,
+    Bracket0,
+    Bracket1,
+    Bracket2,
+    Title,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+    pub tok: Tok,
+}
+
+/// 파일 하나의 글자
+#[derive(Debug, Default, PartialEq)]
+pub struct Text {
+    pub src: String,
+    starts: Vec<u32>,
+    spans: Vec<Span>,
+}
+
+impl Text {
+    pub fn new(src: String) -> Self {
+        let mut starts = Vec::with_capacity(src.len() / 32 + 1);
+        if !src.is_empty() {
+            starts.push(0);
+            starts.extend(src.bytes().enumerate().filter(|x| x.1 == b'\n').map(|x| x.0 as u32 + 1));
+            // 마지막 줄바꿈 뒤에는 줄이 없다
+            if src.ends_with('\n') {
+                starts.pop();
+            }
+        }
+        starts.shrink_to_fit();
+        Self { src, starts, spans: vec![] }
+    }
+
+    /// 글자마다 정한 종류로 색을 입힌다
+    pub fn paint(&mut self, toks: &[Tok]) {
+        let mut at = 0;
+        for run in toks.chunk_by(|a, b| a == b) {
+            let end = at + run.len();
+            if run[0] != Tok::Plain {
+                self.spans.push(Span { start: at as u32, end: end as u32, tok: run[0] });
+            }
+            at = end;
+        }
+        self.spans.shrink_to_fit();
+    }
+
+    pub fn len(&self) -> usize {
+        self.starts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.starts.is_empty()
+    }
+
+    pub fn start(&self, line: usize) -> usize {
+        self.starts[line] as usize
+    }
+
+    /// 줄바꿈 글자를 뺀 한 줄
+    pub fn line(&self, i: usize) -> &str {
+        let Some(&s) = self.starts.get(i) else { return "" };
+        let e = self.starts.get(i + 1).map_or(self.src.len(), |&e| e as usize);
+        let l = &self.src[s as usize..e];
+        let l = l.strip_suffix('\n').unwrap_or(l);
+        l.strip_suffix('\r').unwrap_or(l)
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        (0..self.len()).map(|i| self.line(i))
+    }
+
+    /// 파일의 `at` 위치에 있는 글자의 종류
+    pub fn tok(&self, at: usize) -> Tok {
+        let i = self.spans.partition_point(|s| s.end as usize <= at);
+        self.spans.get(i).filter(|s| s.start as usize <= at).map_or(Tok::Plain, |s| s.tok)
+    }
+
+    /// 줄의 `at` 위치에 걸친 이름
+    pub fn word(&self, line: usize, at: usize) -> Option<std::ops::Range<usize>> {
+        let l = self.line(line);
+        let name = |c: char| c.is_alphanumeric() || c == '_';
+        if !l.get(at..)?.starts_with(name) {
+            return None;
+        }
+        let s = l[..at].rfind(|c| !name(c)).map_or(0, |i| i + l[i..].chars().next().map_or(1, char::len_utf8));
+        let e = l[at..].find(|c| !name(c)).map_or(l.len(), |i| at + i);
+        let t = self.tok(self.start(line) + s);
+        let code = !matches!(t, Tok::String | Tok::Escape | Tok::Comment | Tok::Keyword | Tok::Control | Tok::Number);
+        (code && !l[s..].starts_with(|c: char| c.is_ascii_digit())).then_some(s..e)
+    }
+}
+
+const TAB: usize = 4;
+
+/// 화면에 놓을 글자 한 칸 또는 두 칸
+pub struct Cell<'a> {
+    pub at: usize,
+    pub text: &'a str,
+    pub width: usize,
+}
+
+/// 줄을 칸으로 나눈다. 탭은 빈칸으로 펴고, 터미널이 명령으로 알아들을 수 있는 제어 글자는 `·`로 바꾼다.
+pub fn cells(s: &str) -> impl Iterator<Item = Cell<'_>> {
+    let mut x = 0;
+    s.grapheme_indices(true).filter_map(move |(at, g)| {
+        let (text, width) = match g {
+            "\t" => {
+                let n = TAB - x % TAB;
+                (&"    "[..n], n)
+            }
+            _ if g.len() == 1 && g.as_bytes()[0] >= b' ' && g != "\x7f" => (g, 1),
+            _ if g.contains(char::is_control) => ("·", 1),
+            _ => (g, UnicodeWidthStr::width(g)),
+        };
+        x += width;
+        (width > 0).then_some(Cell { at, text, width })
+    })
+}
+
+pub fn width(s: &str) -> usize {
+    if plain(s) { s.len() } else { cells(s).map(|c| c.width).sum() }
+}
+
+fn plain(s: &str) -> bool {
+    s.bytes().all(|b| (b' '..0x7f).contains(&b))
+}
+
+/// 폭에 맞춰 줄을 나눌 때 두 번째부터의 시작 위치
+pub fn wraps(s: &str, width: usize) -> Vec<usize> {
+    let width = width.max(TAB);
+    if s.len() <= width && plain(s) {
+        return vec![];
+    }
+    let (mut x, mut out) = (0, vec![]);
+    for c in cells(s) {
+        if x + c.width > width {
+            out.push(c.at);
+            x = 0;
+        }
+        x += c.width;
+    }
+    out
+}
+
+/// 폭에 넘치면 끝을 …로 줄인다
+pub fn clip(s: &str, max: usize) -> String {
+    if width(s) <= max {
+        return s.to_string();
+    }
+    let (mut x, mut out) = (0, String::new());
+    for c in cells(s) {
+        if x + c.width + 1 > max {
+            break;
+        }
+        x += c.width;
+        out += c.text;
+    }
+    if max > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// 1234567 → 1,234,567
+pub fn number(n: usize) -> String {
+    let s = n.to_string();
+    let mut o = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            o.push(',');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// 받침에 맞는 조사. `josa("이름", "을", "를")`
+pub fn josa<'a>(word: &str, with: &'a str, without: &'a str) -> &'a str {
+    let batchim = match word.chars().last() {
+        Some(c @ '가'..='힣') => (c as u32 - '가' as u32) % 28 != 0,
+        // 영어 이름은 마지막 글자를 읽는 소리로 정한다
+        Some(c) => "lmnrLMNR013678".contains(c),
+        None => false,
+    };
+    if batchim { with } else { without }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_drop_their_ending() {
+        let t = Text::new("a\r\nb\n\nc".into());
+        assert_eq!(t.lines().collect::<Vec<_>>(), ["a", "b", "", "c"]);
+        assert_eq!(Text::new("a\n".into()).len(), 1);
+        assert_eq!(Text::new(String::new()).len(), 0);
+    }
+
+    #[test]
+    fn long_lines_wrap_by_terminal_cells() {
+        assert_eq!(wraps("abcdefgh", 4), [4]);
+        // 한글은 두 칸이다
+        assert_eq!(wraps("가나다라", 5), [6]);
+        assert_eq!(wraps("\tabcd", 6), [3]);
+        assert_eq!(width("\ta"), 5);
+        assert_eq!(clip("가나다라", 5), "가나…");
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        assert_eq!(cells("a\x1b[2J").map(|c| c.text).collect::<String>(), "a·[2J");
+    }
+
+    #[test]
+    fn a_word_is_found_only_in_code() {
+        let mut t = Text::new("x = named  # named".into());
+        let mut toks = vec![Tok::Plain; t.src.len()];
+        toks[11..].fill(Tok::Comment);
+        t.paint(&toks);
+        assert_eq!(t.word(0, 6), Some(4..9));
+        assert_eq!(t.word(0, 2), None);
+        assert_eq!(t.word(0, 14), None);
+    }
+}
