@@ -385,6 +385,7 @@ impl App {
         }
         if self.tip.as_ref().is_some_and(|t| t.until <= now) {
             self.tip = None;
+            self.stale = true;
         }
         let n = self.fresh.len();
         self.fresh.retain(|_, t| *t > now);
@@ -531,6 +532,10 @@ impl App {
             self.poll = true;
             self.say("이 폴더에서는 변경 알림을 받지 못해 몇 초마다 다시 읽습니다");
             self.wake(Dirty::Repo, Duration::from_secs(5));
+            // 이미 읽은 워크트리는 알림이 와야 다시 읽으므로 여기서 이어 준다
+            for p in self.trees.iter().map(|t| t.path.clone()).collect::<Vec<_>>() {
+                self.wake(Dirty::Tree(p), Duration::from_secs(2));
+            }
         }
     }
 
@@ -565,7 +570,7 @@ impl App {
             }
             return;
         }
-        let news = t.status.as_ref().is_some_and(|o| o.files != s.files);
+        let news = s.error.is_none() && t.status.as_ref().is_some_and(|o| o.files != s.files);
         if news {
             self.fresh.insert(p.into(), Instant::now() + FLASH);
         }
@@ -579,7 +584,7 @@ impl App {
             return;
         }
         self.tell_ty(before.map(|b| b.files).unwrap_or_default(), &s.files);
-        self.set_changes(s.files);
+        self.put_status(s);
         if news {
             self.say("에이전트가 방금 이 워크트리를 고쳤습니다");
             self.load_files();
@@ -622,6 +627,14 @@ impl App {
             },
             |_, ()| {},
         );
+    }
+
+    /// 워크트리의 변경이나, 읽지 못한 이유를 넣는다
+    fn put_status(&mut self, s: Status) {
+        let Some(e) = s.error else { return self.set_changes(s.files) };
+        self.cur.changes = Load::Err(e);
+        self.stale = true;
+        self.sync();
     }
 
     /// 새 변경 목록을 넣는다. 그대로인 파일의 줄 수는 이어서 쓴다
@@ -856,10 +869,7 @@ impl App {
             Id::Tree(p) => {
                 let known = self.trees.iter().find(|t| t.path == p).and_then(|t| t.status.clone());
                 match known {
-                    Some(s) => match s.error {
-                        Some(e) => self.cur.changes = Load::Err(e),
-                        None => self.set_changes(s.files),
-                    },
+                    Some(s) => self.put_status(s),
                     None => {
                         self.cur.changes.wait();
                         self.wake(Dirty::Tree(p), Duration::ZERO);

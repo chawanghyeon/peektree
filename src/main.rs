@@ -1,8 +1,8 @@
 //! 터미널을 준비하고, 입력과 읽은 결과를 받아 화면을 그린다.
 
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen, SetTitle};
 use crossterm::{cursor, execute, queue};
@@ -13,7 +13,7 @@ use ratatui::backend::CrosstermBackend;
 use std::io::{IsTerminal, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 const HELP: &str = "peektree: 워크트리마다 달라진 코드를 터미널에서 읽는 도구
 
@@ -63,29 +63,15 @@ fn start(at: &Path) -> Result<(), String> {
     r.map_err(|e| format!("화면을 그리지 못했습니다: {e}"))
 }
 
-fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
+fn run(mut app: App, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
     std::panic::set_hook(on_panic(std::panic::take_hook()));
     terminal::enable_raw_mode()?;
-    execute!(
-        stdout(),
-        EnterAlternateScreen,
-        EnableMouseCapture,
-        EnableBracketedPaste,
-        SetTitle(format!("peektree {}", app.repo.name))
-    )?;
+    enter(&mut stdout(), &app.repo.name)?;
     if terminal::supports_keyboard_enhancement().unwrap_or(false) {
         execute!(stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     }
     let tx = tx.clone();
-    std::thread::spawn(move || {
-        while let Ok(e) = crossterm::event::read() {
-            if tx.send(Msg::Input(e)).is_err() {
-                return;
-            }
-        }
-        // 창이 닫혀 더 읽을 수 없으면 끝낸다
-        let _ = tx.send(Msg::Done(Box::new(|app| app.quit = true)));
-    });
+    std::thread::spawn(move || listen(&tx, crossterm::event::read));
 
     let mut term = Terminal::new(CrosstermBackend::new(std::io::BufWriter::with_capacity(1 << 16, stdout())))?;
     let mut ui = ui::Ui::new(
@@ -94,7 +80,9 @@ fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> s
     );
     let mut draw = true;
     loop {
-        if draw {
+        // 시간이 지나 사라질 것을 먼저 지우고 그린다
+        let rest = app.tick();
+        if draw || app.stale {
             // 한 번에 바뀌게 해 깜박임을 막는다
             queue!(term.backend_mut(), terminal::BeginSynchronizedUpdate)?;
             term.draw(|f| {
@@ -106,11 +94,12 @@ fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> s
             Write::flush(term.backend_mut())?;
         }
         draw = false;
-        let mut next = match rx.recv_timeout(app.tick()) {
+        let mut next = match rx.recv_timeout(rest) {
             Ok(m) => Some(m),
-            // 보내는 쪽은 앱이 들고 있으므로 끊기지 않는다. 시간이 되어 깨어난 것이다
+            // 보내는 쪽은 앱이 들고 있으므로 끊기지 않는다. 시간이 되어 깨어난 것이므로
+            // “방금” 같은 글자가 바뀌도록 목록을 다시 만든다
             Err(_) => {
-                draw = true;
+                app.stale = true;
                 None
             }
         };
@@ -130,6 +119,23 @@ fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> s
             return Ok(());
         }
     }
+}
+
+/// 터미널을 화면 전체로 쓰고 마우스와 붙여 넣기를 받는다
+fn enter(w: &mut impl Write, name: &str) -> std::io::Result<()> {
+    let title = SetTitle(format!("peektree {name}"));
+    execute!(w, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste, title)
+}
+
+/// 입력을 앱에 넘긴다. 창이 닫혀 더 읽을 수 없으면 앱을 끝낸다
+fn listen(tx: &Sender<Msg>, mut read: impl FnMut() -> std::io::Result<Event>) {
+    while let Ok(e) = read() {
+        if tx.send(Msg::Input(e)).is_err() {
+            return;
+        }
+    }
+    // 앱이 먼저 끝났으면 받을 곳이 없다
+    let _ = tx.send(Msg::Done(Box::new(|app| app.quit = true)));
 }
 
 type Hook = Box<dyn Fn(&std::panic::PanicHookInfo) + Send + Sync>;
@@ -171,4 +177,69 @@ fn command_held() -> bool {
 #[cfg(not(target_os = "macos"))]
 fn command_held() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_closed_window_ends_the_app() {
+        let d = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(d.path()).status();
+        assert!(init.unwrap().success());
+        let (tx, rx) = channel();
+        let mut n = 0;
+        listen(&tx, || {
+            n += 1;
+            if n == 1 { Ok(Event::FocusGained) } else { Err(std::io::ErrorKind::BrokenPipe.into()) }
+        });
+        assert!(matches!(rx.recv(), Ok(Msg::Input(Event::FocusGained))));
+        let Ok(Msg::Done(f)) = rx.recv() else { panic!("끝내라는 말이 없음") };
+        let mut app = App::open(d.path(), tx.clone(), None).unwrap();
+        f(&mut app);
+        assert!(app.quit);
+        // 앱이 먼저 끝나면 더 읽지 않는다
+        drop(rx);
+        let mut n = 0;
+        listen(&tx, || {
+            n += 1;
+            Ok(Event::FocusGained)
+        });
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn a_screen_that_cannot_be_written_is_an_error() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        assert!(Closed.flush().is_err());
+        assert!(enter(&mut Closed, "shop").is_err());
+    }
+
+    /// 뒤에서 난 오류를 화면 위에 덮어쓰지 않는다
+    #[test]
+    fn only_a_panic_while_drawing_is_printed() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let m = n.clone();
+        let old = std::panic::take_hook();
+        std::panic::set_hook(on_panic(Box::new(move |_| {
+            m.fetch_add(1, Ordering::SeqCst);
+        })));
+        let other = std::thread::spawn(|| panic!("뒤에서 난 오류")).join().is_err();
+        let behind = n.load(Ordering::SeqCst);
+        let here = std::panic::catch_unwind(|| panic!("그리다 난 오류")).is_err();
+        std::panic::set_hook(old);
+        assert!(other && here);
+        assert_eq!((behind, n.load(Ordering::SeqCst)), (0, 1));
+    }
 }
