@@ -253,12 +253,18 @@ fn b10_24_names_lead_to_definitions_and_uses_and_back() {
     // 정의에서 누르면 사용하는 곳이 파일별로 나온다
     s.jump("named(x)");
     s.sees("named 사용 4곳, 파일 2개");
+    // 뒤로는 먼저 이 창을 닫고, 다시 열 수 있다
+    s.key(KeyCode::Backspace, NONE);
+    s.misses("named 사용 4곳");
+    s.sees("util.py  1번 줄");
+    s.jump("named(x)");
     s.key(KeyCode::Down, NONE);
     s.key(KeyCode::Enter, NONE);
     s.sees("main.py  5번 줄");
     s.click_right("← 뒤로");
     s.sees("util.py  1번 줄");
-    s.click_right("← 뒤로");
+    // macOS 터미널은 Option+←를 Alt+B로 보낸다
+    s.key(KeyCode::Char('b'), KeyModifiers::ALT);
     assert_eq!(s.lines()[3..].join("\n"), before, "읽던 줄로 돌아온다");
     // 끝의 LIMIT은 쓰는 곳이 없다
     s.click("util.py");

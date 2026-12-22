@@ -811,9 +811,13 @@ impl Ui {
         if app.find.is_some() {
             return self.find_key(app, k, ctrl);
         }
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // macOS 터미널은 Option+←를 Alt+B로 보낸다
+        let back = alt && matches!(k.code, KeyCode::Left | KeyCode::Char('b' | 'ㅠ'));
         if app.uses.is_some() {
             match k.code {
-                KeyCode::Esc | KeyCode::Char('q' | 'ㅂ') => app.uses = None,
+                KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q' | 'ㅂ') => app.uses = None,
+                _ if back => app.uses = None,
                 KeyCode::Enter => {
                     if let Some(u) = &app.uses {
                         app.pick_use(u.pick);
@@ -828,13 +832,12 @@ impl Ui {
             return;
         }
         let page = self.body.height.saturating_sub(2) as i64;
-        let alt = k.modifiers.contains(KeyModifiers::ALT);
         match k.code {
             KeyCode::Char('p' | 'ㅔ') if ctrl => app.start_find(),
             KeyCode::Char('d' | 'ㅇ') if ctrl => app.scroll(page / 2),
             KeyCode::Char('u' | 'ㅕ') if ctrl => app.scroll(-page / 2),
-            KeyCode::Char(_) if ctrl => {}
-            KeyCode::Left if alt => app.go_back(),
+            _ if back => app.go_back(),
+            KeyCode::Char(_) if ctrl || alt => {}
             // 한글을 치는 상태에서도 같은 자리의 키가 듣는다
             KeyCode::Char('q' | 'ㅂ') => app.quit = true,
             KeyCode::Char('j' | 'ㅓ') => app.scroll(1),
@@ -941,7 +944,7 @@ impl Ui {
                 f.query.clear();
                 app.search();
             }
-            KeyCode::Char(_) if ctrl => {}
+            KeyCode::Char(_) if ctrl || k.modifiers.contains(KeyModifiers::ALT) => {}
             KeyCode::Backspace => {
                 f.query.pop();
                 app.search();

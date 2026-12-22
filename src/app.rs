@@ -509,8 +509,9 @@ impl App {
                 Some(t) if t.head != self.cur.head => {
                     self.cur.head = t.head.clone();
                     self.load();
-                    // 다른 커밋으로 옮기면 상태에 나오지 않는 파일도 바뀐다
-                    *lock(&self.lsp) = None;
+                    // 다른 커밋으로 옮기면 상태에 나오지 않는 파일도 바뀌므로 ty를 새로 켠다.
+                    // 답을 기다리는 일이 잠그고 있을 수 있어 자리째 바꾼다
+                    self.lsp = Arc::default();
                 }
                 Some(t) => self.cur.name.clone_from(&t.name),
                 None if !first => self.say("보고 있던 워크트리 폴더가 지워졌습니다"),
