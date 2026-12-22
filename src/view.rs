@@ -421,15 +421,8 @@ impl View {
                 return;
             }
             left -= h;
-            if i < self.top.0 {
-                break;
-            }
         }
-        if left > 0
-            && self.sections.iter().enumerate().map(|(i, _)| self.height(i)).sum::<u32>() <= self.shape.height as u32
-        {
-            self.top = (0, 0);
-        }
+        self.top = (0, 0);
     }
 
     pub fn go(&mut self, path: &str) {
@@ -588,6 +581,18 @@ mod tests {
         v.wanted();
         v.loaded("a", (Side::None, Side::None), Ok(file(100)));
         assert_eq!(v.top, (0, 40));
+    }
+
+    #[test]
+    fn the_end_fills_the_screen_even_with_short_files() {
+        let mut v = view(&[2, 2, 2, 2]);
+        v.scroll(1000);
+        assert_eq!(v.top, (1, 2));
+        assert_eq!(v.screen().count(), 10);
+        // 모두 들어가면 처음부터 보여 준다
+        let mut v = view(&[2, 2]);
+        v.scroll(1000);
+        assert_eq!(v.top, (0, 0));
     }
 
     #[test]
