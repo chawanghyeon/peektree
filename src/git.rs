@@ -381,8 +381,8 @@ pub fn binary(b: &[u8]) -> bool {
     b[..b.len().min(8000)].contains(&0)
 }
 
-const DIFF: [&str; 7] =
-    ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-z", "--ignore-submodules=dirty"];
+const DIFF: [&str; 8] =
+    ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--histogram", "-M", "-z", "--ignore-submodules=dirty"];
 
 type Lines = HashMap<String, Option<(u32, u32)>>;
 

@@ -557,6 +557,25 @@ fn back_returns_across_worktrees_menus_and_places() {
     assert_eq!(s.text(), before);
 }
 
+
+
+
+/// 목록의 줄 수는 사용자의 git 설정과 상관없이 화면에 칠한 줄 수와 같다
+#[test]
+fn counts_match_the_painted_lines() {
+    let r = Repo::new();
+    git(&r.root, &["config", "diff.algorithm", "myers"]);
+    write(&r.root, "x.py", "d\nc\nc\nb\n");
+    commit(&r.root, "처음 모양");
+    write(&r.root, "x.py", "c\na\nc\nd\n");
+    let mut s = Screen::open(&r.root);
+    s.click("미커밋 1");
+    s.click("x.py");
+    let painted = |bg| (0..40).filter(|&y| (100..160).any(|x| s.buf[(x, y)].bg == bg)).count();
+    s.sees(&format!("수정 +{}", painted(theme::ADD_BG)));
+}
+
+
 /// 돌아온 자리에서는 왼쪽 목록도 떠날 때 보던 줄에 있다
 #[test]
 fn back_returns_the_list_across_worktrees() {
