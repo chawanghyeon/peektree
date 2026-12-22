@@ -106,7 +106,10 @@ struct Spot {
     hit: Option<u32>,
     against: Option<String>,
     commit: Option<String>,
-    top: usize,
+    tops: HashMap<Tab, usize>,
+    folds: HashSet<String>,
+    dirs: HashSet<String>,
+    shut: HashSet<String>,
 }
 
 pub struct Find {
@@ -915,15 +918,16 @@ impl App {
             hit: self.view.as_ref().and_then(|v| v.hit),
             against: self.against.clone(),
             commit: self.commit.clone(),
-            top: self.tops.get(&self.tab).copied().unwrap_or(0),
+            tops: self.tops.clone(),
+            folds: self.folds.clone(),
+            dirs: self.dirs.clone(),
+            shut: self.shut.clone(),
         }
     }
 
     /// 지금 자리를 기억한다. 메뉴를 먼저 바꾼 경우에는 바꾸기 전 메뉴를 넘긴다
     fn remember(&mut self, tab: Tab) {
-        let mut s = self.spot();
-        s.tab = tab;
-        s.top = self.tops.get(&tab).copied().unwrap_or(0);
+        let s = Spot { tab, ..self.spot() };
         if self.back.last() != Some(&s) {
             self.back.push(s);
         }
@@ -956,8 +960,12 @@ impl App {
             if let Some(h) = self.commit.clone() {
                 self.load_commit(&h);
             }
-            self.tops.insert(s.tab, s.top);
+            (self.tops, self.folds, self.dirs, self.shut) = (s.tops, s.folds, s.dirs, s.shut);
+            if self.folds.contains("g") {
+                self.load_history();
+            }
             self.cursor = None;
+            self.reveal = false;
             self.stale = true;
             if (s.tab == Tab::All || s.mode == Some(Mode::All)) && matches!(self.cur.all, Load::No) {
                 self.load_all();
@@ -1051,6 +1059,22 @@ impl App {
         self.stale = true;
         self.load();
         true
+    }
+
+    /// 지금 메뉴의 목록을 아직 읽는 중인지
+    pub fn waiting(&self) -> bool {
+        fn wait<T>(l: &Load<T>) -> bool {
+            matches!(l, Load::No | Load::Wait)
+        }
+        match self.tab {
+            Tab::Git => false,
+            Tab::Files => wait(&self.cur.files),
+            Tab::All => wait(&self.cur.all),
+            Tab::Changes => wait(&self.cur.changes),
+            Tab::Commits => {
+                wait(&self.cur.commits) || self.commit.as_ref().is_some_and(|h| self.cur.opened.get(h).is_none_or(wait))
+            }
+        }
     }
 
     /// 고른 것에 이 메뉴가 있는지

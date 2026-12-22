@@ -207,7 +207,10 @@ impl Ui {
                 }
             }
         }
-        app.tops.insert(app.tab, top);
+        // 읽는 중의 짧은 목록에 맞추면 돌아온 자리를 잃는다
+        if !app.waiting() {
+            app.tops.insert(app.tab, top);
+        }
         // 고정한 줄은 목록을 내려도 위에 남는다
         let pins: Vec<usize> = (0..top).filter(|&i| self.items[i].pin).collect();
         for row in 0..h {

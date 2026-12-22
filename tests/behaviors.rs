@@ -498,7 +498,6 @@ fn back_returns_across_worktrees_menus_and_places() {
     }
     let mut s = Screen::open(&a);
     let mut seen = vec![];
-    // 왼쪽 목록의 접힘은 그대로 두므로 코드 칸을 비교한다
     let same = |s: &Screen, t: &[String]| assert_eq!(s.code(), t);
     let mut keep = |s: &Screen| seen.push(s.code());
     s.click("미커밋 30");
@@ -549,6 +548,64 @@ fn back_returns_across_worktrees_menus_and_places() {
     assert_eq!(s.text(), before);
 }
 
+/// 돌아온 자리에서는 왼쪽 목록도 떠날 때 보던 줄에 있다
+#[test]
+fn back_returns_the_list_across_worktrees() {
+    let r = Repo::new();
+    let (a, b) = (r.tree("aa"), r.tree("bb"));
+    for t in [&a, &b] {
+        for i in 0..90 {
+            write(t, &format!("many/f{i:02}.py"), &long(100));
+        }
+    }
+    let mut s = Screen::open(&a);
+    s.click("전체 파일");
+    s.click("▸ many");
+    s.wheel(true, 12, true);
+    s.click("f40.py");
+    let files = s.text();
+    s.click("미커밋 90");
+    s.wheel(true, 5, true);
+    let changes = s.text();
+    s.click("Git");
+    s.click("  bb  ");
+    s.key(KeyCode::Backspace, NONE);
+    s.click("미커밋 90");
+    assert_eq!(s.text(), changes);
+    s.click("전체 파일");
+    assert_eq!(s.text(), files);
+    // 목록을 보다가 바로 다른 곳으로 간 때
+    s.key(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    s.typed("util.py");
+    s.key(KeyCode::Enter, NONE);
+    s.sees("LIMIT = 3");
+    s.key(KeyCode::Backspace, NONE);
+    assert_eq!(s.text(), files);
+}
+
+/// 정의로 가면서 폴더가 펼쳐져도 돌아오면 목록이 떠날 때와 같다
+#[test]
+fn back_from_a_definition_returns_the_list() {
+    need_ty();
+    let r = Repo::new();
+    for i in 0..60 {
+        write(&r.root, &format!("aaa/deep/d{i:02}.py"), "D = 1\n");
+        write(&r.root, &format!("zzz/z{i:02}.py"), "from aaa.deep.d30 import D\n\nprint(D)\n");
+    }
+    write(&r.root, "aaa/__init__.py", "");
+    write(&r.root, "aaa/deep/__init__.py", "");
+    let mut s = Screen::open(&r.root);
+    s.click("전체 파일");
+    s.click("▸ zzz");
+    s.wheel(true, 6, true);
+    s.click("z30.py");
+    let seen = s.text();
+    s.jump("D)");
+    s.sees("D = 1");
+    s.key(KeyCode::Backspace, NONE);
+    assert_eq!(s.text(), seen);
+}
+
 /// 아무 데나 누르며 돌아다닌 뒤 뒤로를 계속 눌러, 지나온 화면이 거꾸로 똑같이 나오는지 본다
 #[test]
 fn back_retraces_a_random_walk() {
@@ -573,19 +630,31 @@ fn back_retraces_a_random_walk() {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 16) as usize % n
     };
+    // 목록이 넘치도록 창을 낮춘다
+    s.buf.resize(ratatui::layout::Rect::new(0, 0, 160, 14));
+    s.settle();
     let mut seen = vec![];
     let depth = |s: &Screen| s.app.depth();
-    for _ in 0..150 {
-        let (n, now) = (depth(&s), (s.app.cur.id.clone(), s.code()));
-        match dice(6) {
+    for _ in 0..300 {
+        let n = depth(&s);
+        let mut now = (s.app.cur.id.clone(), s.text());
+        match dice(7) {
             0 => {
                 s.key(KeyCode::Char('1'), NONE);
+                now.1 = s.text();
                 let t = ["  aa ", "  bb ", "잠깐", "큰 파일", "shop  "][dice(5)];
                 if s.at(t, true).is_some() {
                     s.click(t);
                 }
             }
-            1 | 2 => s.key(KeyCode::Char(['2', '3', '4', '5'][dice(4)]), NONE),
+            // 접고 펼치는 것은 옮겨 간 것이 아니지만, 돌아오면 떠날 때 모양이어야 한다
+            1 => {
+                let t = ["▾ src", "▸ src", "▾ app", "▸ app", "▾ stash", "▸ stash"][dice(6)];
+                if s.at(t, true).is_some() {
+                    s.click(t);
+                }
+            }
+            2 | 3 => s.key(KeyCode::Char(['2', '3', '4', '5'][dice(4)]), NONE),
             _ => {
                 let t = ["big.py", "new.py", "util.py", "README.md", " main ", " staging "][dice(6)];
                 if s.at(t, true).is_some_and(|p| p.1 > 3) {
@@ -597,14 +666,14 @@ fn back_retraces_a_random_walk() {
             d if d == n + 1 => seen.push(now),
             d => assert_eq!(d, n, "한 번에 두 번 기억함"),
         }
-        s.wheel(false, dice(12), dice(3) > 0);
+        s.wheel(dice(3) == 0, dice(12), dice(3) > 0);
     }
     assert!(seen.len() > 30, "{}번만 옮겨 다님", seen.len());
     while let Some((id, want)) = seen.pop() {
         s.key(KeyCode::Backspace, NONE);
         assert_eq!(depth(&s), seen.len());
         assert_eq!(s.app.cur.id, id);
-        assert_eq!(s.code()[1..], want[1..], "{}번째로 돌아왔을 때", seen.len());
+        assert_eq!(s.text(), want, "{}번째로 돌아왔을 때", seen.len());
     }
     assert!(!s.app.can_back());
 }
