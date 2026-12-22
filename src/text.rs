@@ -193,7 +193,7 @@ pub fn number(n: usize) -> String {
     let s = n.to_string();
     let mut o = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             o.push(',');
         }
         o.push(c);
@@ -204,7 +204,7 @@ pub fn number(n: usize) -> String {
 /// 받침에 맞는 조사. `josa("이름", "을", "를")`
 pub fn josa<'a>(word: &str, with: &'a str, without: &'a str) -> &'a str {
     let batchim = match word.chars().last() {
-        Some(c @ '가'..='힣') => (c as u32 - '가' as u32) % 28 != 0,
+        Some(c @ '가'..='힣') => !(c as u32 - '가' as u32).is_multiple_of(28),
         // 영어 이름은 마지막 글자를 읽는 소리로 정한다
         Some(c) => "lmnrLMNR013678".contains(c),
         None => false,

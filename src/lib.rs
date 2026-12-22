@@ -1,7 +1,14 @@
+pub mod app;
 pub mod diff;
 pub mod git;
 pub mod graph;
 pub mod lsp;
+pub mod pool;
+pub mod side;
+pub mod store;
 pub mod syntax;
 pub mod text;
+pub mod theme;
+pub mod ui;
+pub mod view;
 pub mod watch;

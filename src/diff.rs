@@ -105,7 +105,7 @@ fn hunks(a: &Text, b: &Text) -> Vec<imara_diff::Hunk> {
     let mut input: InternedInput<&str> = InternedInput::default();
     input.update_before(a.lines());
     input.update_after(b.lines());
-    let mut d = Diff::compute(Algorithm::Myers, &input);
+    let mut d = Diff::compute(Algorithm::Histogram, &input);
     d.postprocess_lines(&input);
     d.hunks().collect()
 }

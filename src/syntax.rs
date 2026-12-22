@@ -356,6 +356,23 @@ fn read(l: Lang, g: &Grammar, src: &str) -> Option<Vec<Tok>> {
     Some(out)
 }
 
+/// Python 코드의 이 자리가 import 문 안인지
+pub fn imported(src: &str, at: usize) -> bool {
+    let mut p = Parser::new();
+    if p.set_language(&tree_sitter_python::LANGUAGE.into()).is_err() {
+        return false;
+    }
+    let tree = p.parse(src, None);
+    let mut n = tree.as_ref().and_then(|t| t.root_node().descendant_for_byte_range(at, at));
+    while let Some(x) = n {
+        if matches!(x.kind(), "import_statement" | "import_from_statement") {
+            return true;
+        }
+        n = x.parent();
+    }
+    false
+}
+
 /// 대문자로 시작하고 소문자가 있는 이름은 클래스로 본다
 fn title(w: &str) -> bool {
     let w = w.trim_start_matches('_');
@@ -544,6 +561,13 @@ mod tests {
         has("a.gd", "func go():\n\tpass", &[("func", Tok::Keyword), ("pass", Tok::Control)]);
         has("run", "#!/bin/sh\nif true; then echo hi; fi", &[("if", Tok::Control)]);
         has("a.md", "# 제목\n", &[("제목", Tok::Title)]);
+    }
+
+    #[test]
+    fn import_statements_are_recognized() {
+        let s = "from a import (\n    b,\n)\nc = b\n";
+        assert!(imported(s, s.find("b,").unwrap()));
+        assert!(!imported(s, s.rfind('b').unwrap()));
     }
 
     #[test]

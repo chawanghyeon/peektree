@@ -1,0 +1,1625 @@
+//! 앱의 상태와 동작. 읽는 일은 뒤에서 하고, 끝나면 그 결과를 받아 상태를 바꾼다.
+
+use crate::diff::{Doc, NONE};
+use crate::git::{self, Change, Commit, Kind, RefKind, Refs, Repo, Res, Side, Status, Worktree};
+use crate::lsp::{self, Lsp, Place};
+use crate::pool::Pool;
+use crate::store::{self, Store};
+use crate::syntax;
+use crate::text::{self, Text};
+use crate::view::{Anchor, Load as Want, Mode, Shape, Slot, View};
+use crate::watch::{Dirty, Watch};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+type Then = Box<dyn FnOnce(&mut App) + Send>;
+
+pub enum Msg {
+    Input(crossterm::event::Event),
+    Dirty(Dirty),
+    Done(Then),
+}
+
+/// 왼쪽에서 고른 것
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Id {
+    Tree(PathBuf),
+    Ref(RefKind, String),
+    Stash(String),
+    Commit(String),
+    Submodule(String),
+}
+
+impl Id {
+    /// 폴더에 꺼내 놓은 지금 파일이 있는지
+    pub fn live(&self) -> bool {
+        matches!(self, Id::Tree(_) | Id::Submodule(_))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tab {
+    Git,
+    Files,
+    All,
+    Changes,
+    Commits,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Load<T> {
+    #[default]
+    No,
+    Wait,
+    Ok(T),
+    Err(String),
+}
+
+impl<T> Load<T> {
+    pub fn ok(&self) -> Option<&T> {
+        if let Load::Ok(t) = self { Some(t) } else { None }
+    }
+
+    fn from(r: Res<T>) -> Self {
+        r.map_or_else(Load::Err, Load::Ok)
+    }
+
+    /// 이미 읽은 것이 있으면 새로 읽는 동안에도 보여 준다
+    fn wait(&mut self) {
+        if !matches!(self, Load::Ok(_)) {
+            *self = Load::Wait;
+        }
+    }
+}
+
+/// 지금 보는 워크트리, 브랜치, stash, 커밋
+pub struct Target {
+    pub id: Id,
+    pub name: String,
+    pub dir: PathBuf,
+    /// 폴더에 꺼내지 않은 브랜치, stash, 커밋의 해시
+    pub rev: Option<String>,
+    pub head: String,
+    store: Arc<Store>,
+    /// 서브모듈은 자기 브랜치들을 따로 가진다
+    refs: Option<Refs>,
+    pub files: Load<Arc<Vec<String>>>,
+    /// 커밋하지 않은 변경, stash에 넣은 변경, 커밋의 변경
+    pub changes: Load<Vec<Change>>,
+    pub commits: Load<Vec<Commit>>,
+    pub all: Load<Vec<Change>>,
+    /// `all`을 읽은 기준
+    all_of: Option<String>,
+    pub opened: HashMap<String, Load<Vec<Change>>>,
+}
+
+/// 뒤로 갈 때 돌아올 자리
+#[derive(Clone, Debug, PartialEq)]
+struct Spot {
+    id: Id,
+    tab: Tab,
+    mode: Option<Mode>,
+    at: Option<Anchor>,
+    hit: Option<u32>,
+    against: Option<String>,
+    commit: Option<String>,
+    top: usize,
+}
+
+pub struct Find {
+    pub query: String,
+    files: Arc<Vec<String>>,
+    pub kinds: HashMap<String, Kind>,
+    pub hits: Vec<String>,
+    pub pick: usize,
+    pub top: usize,
+    pub total: usize,
+    pub wait: bool,
+}
+
+pub enum UseRow {
+    File(String, usize),
+    Line { place: Place, text: String },
+}
+
+pub struct Uses {
+    pub word: String,
+    pub rows: Vec<UseRow>,
+    pub count: usize,
+    pub files: usize,
+    pub pick: usize,
+    pub top: usize,
+    pub at: (u16, u16),
+}
+
+pub struct Tip {
+    pub text: String,
+    /// 누른 자리. 없으면 맨 아래
+    pub at: Option<(u16, u16)>,
+    until: Instant,
+}
+
+/// 왼쪽 목록에서 한 줄을 누르면 하는 일
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    None,
+    /// Git 트리의 항목이나 접힌 커밋을 펼치고 접는다
+    Fold(String),
+    Open(Id),
+    /// 전체 파일과 전체 diff의 폴더. 처음에는 접혀 있다
+    Dir(String),
+    /// 바뀐 파일의 폴더. 처음에는 펼쳐져 있다
+    Shut(String),
+    File(String),
+    Change(String),
+    InAll(String),
+    Commit(String),
+    InCommit(String, String),
+    Base(String),
+}
+
+/// 화면에서 누를 수 있는 곳
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hot {
+    Tab(Tab),
+    Find,
+    Back,
+    Act(Act),
+    Hit(usize),
+    Use(usize),
+    Bar,
+}
+
+/// 정의를 물은 결과
+enum Found {
+    Jump(Place),
+    Uses { rows: Vec<UseRow>, count: usize, files: usize },
+    Missing,
+}
+
+#[derive(Default)]
+struct Wake {
+    due: Option<Instant>,
+    running: bool,
+    /// 읽는 데 오래 걸리는 저장소는 더 띄엄띄엄 읽는다
+    rest: Duration,
+}
+
+pub struct App {
+    pub repo: Repo,
+    tx: Sender<Msg>,
+    pool: Pool,
+    /// 뒤에서 하고 있는 일의 수
+    pub pending: usize,
+    store: Arc<Store>,
+    watch: Option<Arc<Mutex<Watch>>>,
+    poll: bool,
+    wakes: HashMap<Dirty, Wake>,
+    pub trees: Vec<Worktree>,
+    /// 화면에 놓는 순서. `trees`의 번호
+    pub order: Vec<usize>,
+    pub refs: Refs,
+    pub refs_ready: bool,
+    pub ahead: HashMap<String, (u32, u32)>,
+    ahead_of: Option<(Vec<String>, Vec<String>)>,
+    pub history: Option<Vec<Commit>>,
+    history_of: Vec<String>,
+    /// 전체 diff와 커밋의 기준 브랜치
+    pub against: Option<String>,
+    pub cur: Target,
+    /// stash나 커밋을 보는 동안에도 파일 찾기는 이 폴더에서 한다
+    last: Id,
+    pub tab: Tab,
+    /// 메뉴마다 목록을 어디까지 내렸는지
+    pub tops: HashMap<Tab, usize>,
+    pub cursor: Option<usize>,
+    /// Git 트리에서 펼친 항목
+    pub folds: HashSet<String>,
+    pub dirs: HashSet<String>,
+    pub shut: HashSet<String>,
+    pub commit: Option<String>,
+    pub view: Option<View>,
+    back: Vec<Spot>,
+    pub find: Option<Find>,
+    pub uses: Option<Uses>,
+    pub tip: Option<Tip>,
+    /// 방금 바뀐 워크트리
+    pub fresh: HashMap<PathBuf, Instant>,
+    lsp: Arc<Mutex<Option<Lsp>>>,
+    /// 목록을 다시 그려야 하는지. 그리는 쪽이 끈다
+    pub stale: bool,
+    /// 이 자리의 줄이 화면에 들어오게 목록을 옮긴다
+    pub reveal: bool,
+    pub shape: Shape,
+    /// 목록 위에서 마우스가 마지막으로 움직인 때
+    pub hover: Option<Instant>,
+    pub quit: bool,
+    seq: u64,
+    pub now: fn() -> i64,
+}
+
+fn clock() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl App {
+    /// `at`이 들어 있는 저장소를 연다
+    pub fn open(at: &Path, tx: Sender<Msg>, watch: bool) -> Res<Self> {
+        let at = git::canon(at);
+        let repo = git::open(&at)?;
+        let store = Store::new(&repo.dir);
+        let trees = git::worktrees(&at)?;
+        // 실행한 폴더가 들어 있는 워크트리를 먼저 연다
+        let first = trees
+            .iter()
+            .filter(|w| !w.bare && at.starts_with(git::canon(&w.path)))
+            .max_by_key(|w| w.path.as_os_str().len())
+            .or_else(|| trees.iter().find(|w| !w.bare))
+            .ok_or("이 저장소에는 볼 수 있는 폴더가 없습니다")?;
+        let id = Id::Tree(first.path.clone());
+        let watch = watch.then(|| {
+            let tx = tx.clone();
+            // 앱이 끝난 뒤의 알림은 버린다
+            Watch::new(&repo.common, move |d| drop(tx.send(Msg::Dirty(d))))
+        });
+        let cur = Target::new(id.clone(), first.name.clone(), first.path.clone(), None, first.head.clone(), &store);
+        let mut app = App {
+            poll: watch.as_ref().is_some_and(|w| w.poll),
+            watch: watch.map(|w| Arc::new(Mutex::new(w))),
+            store,
+            repo,
+            tx,
+            pool: Pool::new(),
+            pending: 0,
+            wakes: HashMap::new(),
+            trees: vec![],
+            order: vec![],
+            refs: Refs::default(),
+            refs_ready: false,
+            ahead: HashMap::new(),
+            ahead_of: None,
+            history: None,
+            history_of: vec![],
+            against: None,
+            cur,
+            last: id,
+            tab: Tab::Git,
+            tops: HashMap::new(),
+            cursor: None,
+            folds: ["l", "w"].map(String::from).into(),
+            dirs: HashSet::new(),
+            shut: HashSet::new(),
+            commit: None,
+            view: None,
+            back: vec![],
+            find: None,
+            uses: None,
+            tip: None,
+            fresh: HashMap::new(),
+            lsp: Arc::default(),
+            stale: true,
+            reveal: false,
+            shape: Shape { width: 100, height: 40 },
+            hover: None,
+            quit: false,
+            seq: 0,
+            now: clock,
+        };
+        app.set_trees(trees);
+        app.load_refs();
+        app.load();
+        if app.poll {
+            app.wake(Dirty::Repo, Duration::from_secs(5));
+        }
+        Ok(app)
+    }
+
+    /// 뒤에서 읽고 나서 결과를 반영한다
+    fn job<R: Send + 'static>(
+        &mut self,
+        fast: bool,
+        work: impl FnOnce() -> R + Send + 'static,
+        then: impl FnOnce(&mut App, R) + Send + 'static,
+    ) {
+        self.pending += 1;
+        let tx = self.tx.clone();
+        self.pool.run(fast, move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            let done: Then = Box::new(move |app| {
+                app.pending -= 1;
+                match r {
+                    Ok(r) => then(app, r),
+                    Err(_) => app.say("읽는 중에 오류가 나서 일부를 보여 주지 못합니다"),
+                }
+            });
+            // 앱이 끝났으면 받을 곳이 없다
+            let _ = tx.send(Msg::Done(done));
+        });
+    }
+
+    pub fn say(&mut self, t: impl Into<String>) {
+        self.tip_at(t, None);
+    }
+
+    fn tip_at(&mut self, t: impl Into<String>, at: Option<(u16, u16)>) {
+        self.tip = Some(Tip { text: t.into(), at, until: Instant::now() + Duration::from_millis(3500) });
+    }
+
+    // 다시 읽기
+
+    pub fn dirty(&mut self, d: Dirty) {
+        let rest = self.wakes.get(&d).map_or(Duration::ZERO, |w| w.rest);
+        self.wake(d, Duration::from_millis(150).max(rest));
+    }
+
+    fn wake(&mut self, d: Dirty, after: Duration) {
+        let w = self.wakes.entry(d).or_default();
+        w.due.get_or_insert(Instant::now() + after);
+    }
+
+    /// 때가 된 일을 하고, 다음에 깨어날 때까지의 시간을 답한다
+    pub fn tick(&mut self) -> Duration {
+        let now = Instant::now();
+        let ready: Vec<Dirty> = self
+            .wakes
+            .iter()
+            .filter(|(_, w)| !w.running && w.due.is_some_and(|d| d <= now))
+            .map(|(d, _)| d.clone())
+            .collect();
+        for d in ready {
+            self.refresh(d);
+        }
+        if self.tip.as_ref().is_some_and(|t| t.until <= now) {
+            self.tip = None;
+        }
+        let n = self.fresh.len();
+        self.fresh.retain(|_, t| *t > now);
+        if self.fresh.len() != n {
+            self.stale = true;
+        }
+        if self.hover.is_some_and(|t| now >= t + CALM) {
+            self.hover = None;
+            self.sort();
+        }
+        let next = self
+            .wakes
+            .values()
+            .filter(|w| !w.running)
+            .filter_map(|w| w.due)
+            .chain(self.tip.as_ref().map(|t| t.until))
+            .chain(self.fresh.values().copied())
+            .chain(self.hover.map(|t| t + CALM))
+            .min();
+        // “3분 전”이 바뀌도록 가끔은 다시 그린다
+        next.map_or(Duration::from_secs(20), |t| t.saturating_duration_since(now).min(Duration::from_secs(20)))
+    }
+
+    fn refresh(&mut self, d: Dirty) {
+        let w = self.wakes.entry(d.clone()).or_default();
+        (w.due, w.running) = (None, true);
+        let start = Instant::now();
+        let watch = self.watch.clone();
+        let took = move || {
+            if let Some(w) = &watch {
+                lock(w).taken(&d);
+            }
+            d
+        };
+        let done = move |app: &mut App, d: Dirty| {
+            let poll = app.poll.then(|| match &d {
+                Dirty::Repo => Duration::from_secs(5),
+                Dirty::Tree(p) if app.cur.dir == *p => Duration::from_secs(2),
+                Dirty::Tree(_) => Duration::from_secs(20),
+            });
+            let w = app.wakes.entry(d.clone()).or_default();
+            w.running = false;
+            w.rest = (start.elapsed() * 5).clamp(Duration::from_millis(150), Duration::from_secs(5));
+            if let Some(t) = poll {
+                app.wake(d, t);
+            }
+        };
+        match took() {
+            d @ Dirty::Repo => {
+                let dir = self.repo.dir.clone();
+                self.job(
+                    false,
+                    move || (git::worktrees(&dir), d),
+                    move |app, (r, d)| {
+                        if let Ok(l) = r {
+                            app.set_trees(l);
+                        }
+                        app.load_refs();
+                        done(app, d);
+                    },
+                );
+            }
+            Dirty::Tree(p) => {
+                let Some(t) = self.trees.iter().find(|t| t.path == p) else {
+                    self.wakes.remove(&Dirty::Tree(p));
+                    return;
+                };
+                let head = t.head.clone();
+                self.job(
+                    false,
+                    move || (git::summary(&p, &head), p),
+                    move |app, (s, p)| {
+                        app.set_status(&p, s);
+                        done(app, Dirty::Tree(p));
+                    },
+                );
+            }
+        }
+    }
+
+    fn set_trees(&mut self, mut list: Vec<Worktree>) {
+        list.retain(|t| !t.bare);
+        let mut old: HashMap<PathBuf, Worktree> = self.trees.drain(..).map(|t| (t.path.clone(), t)).collect();
+        let first = old.is_empty();
+        let paths: Vec<PathBuf> = list.iter().map(|t| t.path.clone()).collect();
+        let same = !first && old.len() == list.len() && paths.iter().all(|p| old.contains_key(p));
+        let mut read = vec![];
+        for t in &mut list {
+            let o = old.remove(&t.path);
+            let moved = o.as_ref().is_none_or(|o| o.head != t.head);
+            t.status = o.and_then(|o| o.status);
+            if moved {
+                read.push(t.path.clone());
+            }
+            if moved && !first && t.status.is_none() {
+                self.fresh.insert(t.path.clone(), Instant::now() + FLASH);
+            }
+        }
+        self.trees = list;
+        self.sort();
+        for p in read {
+            self.wake(Dirty::Tree(p), Duration::ZERO);
+        }
+        if !same && let Some(w) = self.watch.clone() {
+            let linux = cfg!(target_os = "linux");
+            self.job(
+                false,
+                move || {
+                    lock(&w).roots(&paths);
+                    if linux {
+                        for p in &paths {
+                            let l = git::files(p, None).unwrap_or_default();
+                            lock(&w).files(p, l.iter().map(String::as_str));
+                        }
+                    }
+                    lock(&w).poll
+                },
+                |app, poll| {
+                    if poll && !app.poll {
+                        app.poll = true;
+                        app.say("이 폴더에서는 변경 알림을 받지 못해 몇 초마다 다시 읽습니다");
+                        app.wake(Dirty::Repo, Duration::from_secs(5));
+                    }
+                },
+            );
+        }
+        if let Id::Tree(p) = &self.cur.id {
+            match self.trees.iter().find(|t| t.path == *p) {
+                Some(t) if t.head != self.cur.head => {
+                    self.cur.head = t.head.clone();
+                    self.load();
+                    // 다른 커밋으로 옮기면 상태에 나오지 않는 파일도 바뀐다
+                    *lock(&self.lsp) = None;
+                }
+                Some(t) => self.cur.name.clone_from(&t.name),
+                None if !first => self.say("보고 있던 워크트리 폴더가 지워졌습니다"),
+                None => {}
+            }
+        }
+        if self.folds.contains("g") {
+            self.load_history();
+        }
+        self.stale = true;
+    }
+
+    fn set_status(&mut self, p: &Path, s: Status) {
+        let watch = self.watch.clone().filter(|_| cfg!(target_os = "linux"));
+        if let Some(w) = watch {
+            let (dir, files) = (p.to_path_buf(), s.files.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
+            self.job(
+                false,
+                move || lock(&w).files(&dir, files.iter().map(String::as_str)).then_some(dir),
+                |app, new| {
+                    // 폴더를 살피기 시작하기 전에 생긴 파일을 놓치지 않는다
+                    if let Some(d) = new {
+                        app.dirty(Dirty::Tree(d));
+                    }
+                },
+            );
+        }
+        let Some(t) = self.trees.iter_mut().find(|t| t.path == p) else { return };
+        let mine = self.cur.id == Id::Tree(p.into()) || self.cur.dir.starts_with(p) && self.cur.dir != p;
+        if t.status.as_ref() == Some(&s) {
+            if mine {
+                self.sync();
+            }
+            return;
+        }
+        let news = t.status.as_ref().is_some_and(|o| o.files != s.files);
+        if news {
+            self.fresh.insert(p.into(), Instant::now() + FLASH);
+        }
+        let before = t.status.replace(s.clone());
+        self.sort();
+        self.stale = true;
+        if !mine {
+            return;
+        }
+        if self.cur.id != Id::Tree(p.into()) {
+            // 열어 둔 서브모듈은 자기 상태를 따로 읽는다
+            return self.load_changes();
+        }
+        self.tell_ty(before.map(|b| b.files).unwrap_or_default(), &s.files);
+        self.set_changes(s.files);
+        if news {
+            self.say("에이전트가 방금 이 워크트리를 고쳤습니다");
+            self.load_files();
+            if !matches!(self.cur.all, Load::No) {
+                self.load_all();
+            }
+        }
+    }
+
+    /// 상태가 달라진 파일을 ty에 알린다
+    fn tell_ty(&mut self, old: Vec<Change>, new: &[Change]) {
+        let key = |c: &Change| (c.path.clone(), c.b.clone());
+        let (a, b): (HashSet<_>, HashSet<_>) = (old.iter().map(key).collect(), new.iter().map(key).collect());
+        let dir = self.cur.dir.clone();
+        let paths: Vec<PathBuf> = a.symmetric_difference(&b).map(|(p, _)| dir.join(p)).collect();
+        if paths.is_empty() {
+            return;
+        }
+        let slot = self.lsp.clone();
+        self.job(
+            false,
+            move || {
+                if let Some(l) = lock(&slot).as_ref().filter(|l| l.root == dir) {
+                    // ty가 멈췄으면 다음에 물을 때 새로 켠다
+                    let _ = l.changed(&paths);
+                }
+            },
+            |_, ()| {},
+        );
+    }
+
+    /// 새 변경 목록을 넣는다. 그대로인 파일의 줄 수는 이어서 쓴다
+    fn set_changes(&mut self, mut list: Vec<Change>) {
+        if let Load::Ok(old) = &self.cur.changes {
+            let old: HashMap<&str, &Change> = old.iter().map(|c| (c.path.as_str(), c)).collect();
+            for c in &mut list {
+                if let Some(o) = old.get(c.path.as_str()).filter(|o| o.b == c.b && o.a == c.a) {
+                    c.lines = o.lines;
+                }
+            }
+        }
+        let count = list.iter().any(|c| c.lines.is_none());
+        self.cur.changes = Load::Ok(list.clone());
+        self.stale = true;
+        self.sync();
+        if count && self.cur.id.live() {
+            let (dir, head, id) = (self.cur.dir.clone(), self.cur.head.clone(), self.cur.id.clone());
+            self.job(
+                true,
+                move || {
+                    git::count(&dir, &head, &mut list);
+                    list
+                },
+                move |app, list| {
+                    if app.cur.id != id {
+                        return;
+                    }
+                    let Load::Ok(now) = &mut app.cur.changes else { return };
+                    let new: HashMap<&str, &Change> = list.iter().map(|c| (c.path.as_str(), c)).collect();
+                    for c in now {
+                        if let Some(n) = new.get(c.path.as_str()).filter(|n| n.b == c.b) {
+                            c.lines = n.lines;
+                        }
+                    }
+                    app.stale = true;
+                    app.sync();
+                },
+            );
+        }
+    }
+
+    /// 메인 폴더를 맨 위에, 나머지는 최근에 고친 순서로 놓는다
+    fn sort(&mut self) {
+        // 누르려는 줄이 마우스 아래에서 옮겨 가지 않게 한다
+        if self.hover.is_some() && self.order.len() == self.trees.len() {
+            return;
+        }
+        let key = |i: usize| {
+            let t = &self.trees[i];
+            (!t.main, std::cmp::Reverse(t.status.as_ref().map_or(0, |s| s.time)))
+        };
+        let mut o: Vec<usize> = (0..self.trees.len()).collect();
+        o.sort_by_key(|&i| key(i));
+        if o != self.order {
+            self.order = o;
+            self.stale = true;
+        }
+    }
+
+    fn load_refs(&mut self) {
+        let dir = self.repo.dir.clone();
+        self.job(
+            false,
+            move || git::refs(&dir),
+            |app, r| {
+                let Ok(r) = r else { return };
+                if app.refs_ready && app.refs == r {
+                    return;
+                }
+                let bases = r.bases();
+                if app.against.as_ref().is_none_or(|a| !bases.contains(a)) {
+                    app.against = bases.first().cloned();
+                }
+                let moved = app.tips() != tips_of(&r, app.against.as_deref());
+                app.refs = r;
+                app.stale = true;
+                if !app.refs_ready || moved {
+                    app.refs_ready = true;
+                    app.load_base();
+                }
+                app.follow_ref();
+                app.load_ahead();
+                if app.folds.contains("g") {
+                    app.load_history();
+                }
+            },
+        );
+    }
+
+    /// 보고 있는 브랜치에 커밋이 더해지면 따라간다
+    fn follow_ref(&mut self) {
+        let Id::Ref(k, n) = &self.cur.id else { return };
+        let hash = self.refs.of(*k).find(|r| r.name == *n).map(|r| r.hash.clone());
+        match hash {
+            Some(h) if Some(&h) != self.cur.rev.as_ref() => {
+                self.cur.rev = Some(h.clone());
+                self.cur.head = h;
+                self.load();
+                self.sync();
+            }
+            Some(_) => {}
+            None => self.say("보고 있던 브랜치가 지워졌습니다"),
+        }
+    }
+
+    /// 기준 브랜치의 끝 커밋들
+    fn tips(&self) -> Vec<String> {
+        tips_of(self.cur.refs.as_ref().unwrap_or(&self.refs), self.against.as_deref())
+    }
+
+    /// 지금 보는 저장소에서 고를 수 있는 기준
+    pub fn bases(&self) -> Vec<String> {
+        self.cur.refs.as_ref().unwrap_or(&self.refs).bases()
+    }
+
+    fn load_ahead(&mut self) {
+        let base = tips_of(&self.refs, self.against.as_deref());
+        let mut hashes: Vec<String> =
+            self.refs.refs.iter().filter(|r| r.kind != RefKind::Tag).map(|r| r.hash.clone()).collect();
+        hashes.sort();
+        hashes.dedup();
+        let of = (base, hashes);
+        if of.0.is_empty() || self.ahead_of.as_ref() == Some(&of) {
+            return;
+        }
+        self.ahead_of = Some(of.clone());
+        let dir = self.repo.dir.clone();
+        self.job(
+            false,
+            move || git::ahead_all(&dir, &of.0, &of.1),
+            |app, m| {
+                app.ahead = m;
+                app.stale = true;
+            },
+        );
+    }
+
+    fn load_history(&mut self) {
+        let pairs: HashSet<String> = self.paired().into_iter().collect();
+        let mut heads: Vec<String> = self.trees.iter().map(|t| t.head.clone()).collect();
+        heads.extend(
+            self.refs
+                .refs
+                .iter()
+                .filter(|r| r.kind == RefKind::Remote || r.kind == RefKind::Local && !pairs.contains(&r.name))
+                .map(|r| r.hash.clone()),
+        );
+        heads.extend(self.refs.stash.iter().map(|s| s.base.clone()));
+        heads.retain(|h| !h.is_empty());
+        heads.sort();
+        heads.dedup();
+        if self.history.is_some() && heads == self.history_of {
+            return;
+        }
+        self.history_of.clone_from(&heads);
+        let dir = self.repo.dir.clone();
+        self.job(
+            true,
+            move || git::history(&dir, &heads),
+            |app, r| {
+                app.history = Some(r.unwrap_or_default());
+                app.stale = true;
+            },
+        );
+    }
+
+    /// 워크트리마다 하나씩 만들어진 브랜치
+    pub fn paired(&self) -> Vec<String> {
+        let names: HashSet<String> =
+            self.trees.iter().map(|t| format!("worktree-{}", git::base_name(&t.path))).collect();
+        self.refs.of(RefKind::Local).filter(|r| names.contains(&r.name)).map(|r| r.name.clone()).collect()
+    }
+
+    // 고른 것 읽기
+
+    fn load(&mut self) {
+        self.load_files();
+        self.load_changes();
+        self.load_base();
+    }
+
+    /// 고른 것이 그대로일 때만 결과를 넣는다
+    fn fetch<R: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&Path) -> R + Send + 'static,
+        then: impl FnOnce(&mut App, R) + Send + 'static,
+    ) {
+        let (dir, id, head) = (self.cur.dir.clone(), self.cur.id.clone(), self.cur.head.clone());
+        self.job(
+            true,
+            move || work(&dir),
+            move |app, r| {
+                if app.cur.id == id && app.cur.head == head {
+                    then(app, r);
+                    app.stale = true;
+                }
+            },
+        );
+    }
+
+    fn load_files(&mut self) {
+        if matches!(self.cur.id, Id::Stash(_) | Id::Commit(_)) {
+            return;
+        }
+        self.cur.files.wait();
+        let rev = self.cur.rev.clone();
+        self.fetch(
+            move |d| git::files(d, rev.as_deref()),
+            |app, r| {
+                app.cur.files = Load::from(r.map(Arc::new));
+                if app.find.as_ref().is_some_and(|f| f.wait) {
+                    app.start_find();
+                }
+            },
+        );
+    }
+
+    fn load_changes(&mut self) {
+        match self.cur.id.clone() {
+            Id::Ref(..) => {}
+            Id::Tree(p) => {
+                let known = self.trees.iter().find(|t| t.path == p).and_then(|t| t.status.clone());
+                match known {
+                    Some(s) => match s.error {
+                        Some(e) => self.cur.changes = Load::Err(e),
+                        None => self.set_changes(s.files),
+                    },
+                    None => {
+                        self.cur.changes.wait();
+                        self.wake(Dirty::Tree(p), Duration::ZERO);
+                    }
+                }
+            }
+            id => {
+                self.cur.changes.wait();
+                let rev = self.cur.head.clone();
+                self.fetch(
+                    move |d| match id {
+                        Id::Stash(_) => git::stash_diff(d, &rev),
+                        Id::Commit(_) => git::commit_diff(d, &rev),
+                        _ => git::status(d),
+                    },
+                    |app, r| match r {
+                        Ok(l) => {
+                            app.set_changes(l);
+                            app.show_first();
+                        }
+                        Err(e) => app.cur.changes = Load::Err(e),
+                    },
+                );
+            }
+        }
+    }
+
+    /// stash와 커밋은 고르자마자 첫 파일의 변경을 보여 준다
+    fn show_first(&mut self) {
+        if self.view.is_some() || self.cur.id.live() {
+            return;
+        }
+        let Some(l) = self.cur.changes.ok() else { return };
+        let Some(c) = l.iter().find(|c| c.path.ends_with(".py")).or(l.first()) else { return };
+        let m = Mode::Diff(c.path.clone());
+        self.show(m, None, None);
+    }
+
+    /// 기준 브랜치에 따라 달라지는 것
+    fn load_base(&mut self) {
+        if matches!(self.cur.id, Id::Stash(_) | Id::Commit(_)) || !self.refs_ready {
+            return;
+        }
+        let (tips, head) = (self.tips(), self.cur.head.clone());
+        if tips.is_empty() || head.is_empty() {
+            self.cur.commits = Load::Ok(vec![]);
+        } else {
+            self.cur.commits.wait();
+            self.fetch(move |d| git::commits(d, &tips, &head), |app, r| app.cur.commits = Load::from(r));
+        }
+        if !matches!(self.cur.all, Load::No) || self.tab == Tab::All {
+            self.load_all();
+        }
+    }
+
+    fn load_all(&mut self) {
+        let base = self.against.clone();
+        if self.cur.all_of != base {
+            self.cur.all = Load::No;
+        }
+        self.cur.all.wait();
+        self.cur.all_of.clone_from(&base);
+        if !self.refs_ready {
+            return;
+        }
+        let (tips, head, rev) = (self.tips(), self.cur.head.clone(), self.cur.rev.clone());
+        if tips.is_empty() {
+            self.cur.all = Load::Err("기준으로 삼을 main이나 staging 브랜치가 없습니다.".into());
+            return self.sync();
+        }
+        self.fetch(
+            move |d| {
+                let from = git::merge_base(d, &tips, &head).ok_or("기준 브랜치와 이어진 커밋이 없습니다.")?;
+                git::diff(d, &from, rev.as_deref())
+            },
+            move |app, r| {
+                if app.cur.all_of == base {
+                    app.cur.all = Load::from(r);
+                    app.sync();
+                }
+            },
+        );
+    }
+
+    // 고르기와 이동
+
+    fn spot(&self) -> Spot {
+        Spot {
+            id: self.cur.id.clone(),
+            tab: self.tab,
+            mode: self.view.as_ref().map(|v| v.mode.clone()),
+            at: self.view.as_ref().and_then(View::anchor),
+            hit: self.view.as_ref().and_then(|v| v.hit),
+            against: self.against.clone(),
+            commit: self.commit.clone(),
+            top: self.tops.get(&self.tab).copied().unwrap_or(0),
+        }
+    }
+
+    /// 지금 자리를 기억한다. 메뉴를 먼저 바꾼 경우에는 바꾸기 전 메뉴를 넘긴다
+    fn remember(&mut self, tab: Tab) {
+        let mut s = self.spot();
+        s.tab = tab;
+        s.top = self.tops.get(&tab).copied().unwrap_or(0);
+        if self.back.last() != Some(&s) {
+            self.back.push(s);
+        }
+        if self.back.len() > 200 {
+            self.back.remove(0);
+        }
+    }
+
+    pub fn can_back(&self) -> bool {
+        self.depth() > 0
+    }
+
+    /// 뒤로 갈 수 있는 횟수
+    pub fn depth(&self) -> usize {
+        self.back.len()
+    }
+
+    pub fn go_back(&mut self) {
+        while let Some(s) = self.back.pop() {
+            if s.id != self.cur.id && !self.switch(s.id.clone()) {
+                // 그사이 지워진 워크트리나 브랜치는 건너뛴다
+                continue;
+            }
+            if self.against != s.against && s.against.as_ref().is_none_or(|a| self.bases().contains(a)) {
+                self.against = s.against;
+                self.load_base();
+            }
+            self.tab = s.tab;
+            self.commit = s.commit;
+            if let Some(h) = self.commit.clone() {
+                self.load_commit(&h);
+            }
+            self.tops.insert(s.tab, s.top);
+            self.cursor = None;
+            self.stale = true;
+            if (s.tab == Tab::All || s.mode == Some(Mode::All)) && matches!(self.cur.all, Load::No) {
+                self.load_all();
+            }
+            if let Some(Mode::Commit(h, _)) = &s.mode {
+                self.load_commit(h);
+            }
+            match s.mode {
+                Some(m) => {
+                    self.show(m, s.at, None);
+                    if let Some(v) = &mut self.view {
+                        v.hit = s.hit;
+                    }
+                }
+                None => self.view = None,
+            }
+            return;
+        }
+    }
+
+    /// 워크트리, 브랜치, stash, 커밋을 고른다
+    pub fn select(&mut self, id: Id) {
+        if id == self.cur.id {
+            // 보던 것을 다시 고르면 읽던 자리로 돌아간다
+            let t = if self.has(Tab::Files) { Tab::Files } else { Tab::Changes };
+            return self.set_tab(t);
+        }
+        let tab = self.tab;
+        self.remember(tab);
+        if !self.switch(id) {
+            self.back.pop();
+            return;
+        }
+        self.tab = if self.has(Tab::Files) { Tab::Files } else { Tab::Changes };
+    }
+
+    fn switch(&mut self, id: Id) -> bool {
+        let find = |k: RefKind, n: &str| self.refs.of(k).find(|r| r.name == n).map(|r| r.hash.clone());
+        let main = &self.repo.dir;
+        let t = match &id {
+            Id::Tree(p) => {
+                let Some(t) = self.trees.iter().find(|t| t.path == *p) else {
+                    self.say("지워진 워크트리입니다");
+                    return false;
+                };
+                Target::new(id.clone(), t.name.clone(), p.clone(), None, t.head.clone(), &self.store)
+            }
+            Id::Ref(k, n) => {
+                let Some(h) = find(*k, n) else {
+                    self.say("지워진 브랜치입니다");
+                    return false;
+                };
+                Target::new(id.clone(), n.clone(), main.clone(), Some(h.clone()), h, &self.store)
+            }
+            Id::Stash(h) => {
+                let Some(s) = self.refs.stash.iter().find(|s| s.hash == *h) else {
+                    self.say("지워진 stash입니다");
+                    return false;
+                };
+                Target::new(id.clone(), s.name.clone(), main.clone(), Some(h.clone()), h.clone(), &self.store)
+            }
+            Id::Commit(h) => {
+                let name = format!("커밋 {}", short(h));
+                Target::new(id.clone(), name, main.clone(), Some(h.clone()), h.clone(), &self.store)
+            }
+            Id::Submodule(p) => {
+                let dir = main.join(p);
+                let head = git::line(&dir, &["rev-parse", "HEAD"]).unwrap_or_default();
+                if !dir.join(".git").exists() || head.is_empty() {
+                    self.say("아직 받지 않은 서브모듈입니다");
+                    return false;
+                }
+                let mut t = Target::new(id.clone(), p.clone(), dir.clone(), None, head, &Store::new(&dir));
+                t.refs = Some(git::refs(&dir).unwrap_or_default());
+                t
+            }
+        };
+        if matches!(id, Id::Tree(_) | Id::Ref(..) | Id::Submodule(_)) {
+            self.last = id;
+        }
+        self.cur = t;
+        let bases = self.bases();
+        if self.refs_ready && self.against.as_ref().is_none_or(|a| !bases.contains(a)) {
+            self.against = bases.first().cloned();
+        }
+        self.view = None;
+        self.commit = None;
+        self.cursor = None;
+        self.uses = None;
+        self.tops.retain(|t, _| *t == Tab::Git);
+        self.stale = true;
+        self.load();
+        true
+    }
+
+    /// 고른 것에 이 메뉴가 있는지
+    pub fn has(&self, t: Tab) -> bool {
+        match self.cur.id {
+            Id::Tree(_) | Id::Submodule(_) => true,
+            Id::Ref(..) => t != Tab::Changes,
+            Id::Stash(_) | Id::Commit(_) => matches!(t, Tab::Git | Tab::Changes),
+        }
+    }
+
+    pub fn tabs(&self) -> Vec<Tab> {
+        [Tab::Git, Tab::Files, Tab::All, Tab::Changes, Tab::Commits].into_iter().filter(|t| self.has(*t)).collect()
+    }
+
+    pub fn set_tab(&mut self, t: Tab) {
+        if t == self.tab || !self.has(t) {
+            return;
+        }
+        let was = self.tab;
+        self.tab = t;
+        self.cursor = None;
+        self.stale = true;
+        if t == Tab::Git {
+            return;
+        }
+        let all = self.view.as_ref().is_some_and(View::all);
+        if t == Tab::All && !all {
+            self.remember(was);
+            if self.cur.all_of != self.against || !matches!(self.cur.all, Load::Ok(_)) {
+                self.load_all();
+            }
+            let at = self.path().map(|path| Anchor { path, line: None, part: 0 });
+            self.show(Mode::All, at, None);
+        } else if t != Tab::All && all {
+            // 전체 diff에서 읽던 파일을 그 메뉴의 방식으로 이어서 연다
+            let p = self.path();
+            self.remember(was);
+            let have = |l: Option<&[String]>, p: &String| l.is_some_and(|l| l.contains(p));
+            match (t, p) {
+                (Tab::Files, Some(p)) if have(self.cur.files.ok().map(|f| f.as_slice()), &p) => {
+                    self.unfold(&p);
+                    self.show(Mode::File(p), None, None);
+                }
+                (Tab::Changes, Some(p)) if self.change(&p).is_some() => self.show(Mode::Diff(p), None, None),
+                _ => self.view = None,
+            }
+        }
+    }
+
+    /// 지금 읽는 파일
+    pub fn path(&self) -> Option<String> {
+        let v = self.view.as_ref()?;
+        match &v.mode {
+            Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) => Some(p.clone()),
+            Mode::Outside(_) => None,
+            Mode::All => v.anchor().map(|a| a.path),
+        }
+    }
+
+    pub fn change(&self, p: &str) -> Option<&Change> {
+        self.cur.changes.ok()?.iter().find(|c| c.path == p)
+    }
+
+    /// 파일이 들어 있는 폴더를 모두 펼친다
+    fn unfold(&mut self, p: &str) {
+        for (i, _) in p.match_indices('/') {
+            self.dirs.insert(p[..i].into());
+        }
+        self.reveal = true;
+    }
+
+    pub fn act(&mut self, a: Act) {
+        let flip = |s: &mut HashSet<String>, k: String| {
+            if !s.remove(&k) {
+                s.insert(k);
+            }
+        };
+        self.stale = true;
+        match a {
+            Act::None => {}
+            Act::Fold(k) => {
+                let graph = k == "g";
+                flip(&mut self.folds, k);
+                if graph && self.folds.contains("g") {
+                    self.load_history();
+                }
+            }
+            Act::Dir(k) => flip(&mut self.dirs, k),
+            Act::Shut(k) => flip(&mut self.shut, k),
+            Act::Open(id) => self.select(id),
+            Act::File(p) => self.visit(Mode::File(p)),
+            Act::Change(p) => self.visit(Mode::Diff(p)),
+            Act::InCommit(h, p) => self.visit(Mode::Commit(h, p)),
+            Act::InAll(p) => {
+                if self.view.as_ref().is_some_and(View::all) {
+                    self.remember(self.tab);
+                    if let Some(v) = &mut self.view {
+                        v.go(&p);
+                    }
+                    self.fill();
+                } else {
+                    self.remember(self.tab);
+                    self.show(Mode::All, Some(Anchor { path: p, line: None, part: 0 }), None);
+                }
+            }
+            Act::Commit(h) => {
+                if self.commit.as_ref() == Some(&h) {
+                    self.commit = None;
+                } else {
+                    self.load_commit(&h);
+                    self.commit = Some(h);
+                }
+            }
+            Act::Base(b) => {
+                if self.against.as_ref() == Some(&b) {
+                    return;
+                }
+                self.remember(self.tab);
+                self.against = Some(b);
+                self.load_base();
+                self.load_ahead();
+                if !self.view.as_ref().is_some_and(View::all) {
+                    self.show(Mode::All, None, None);
+                } else {
+                    self.sync();
+                }
+            }
+        }
+    }
+
+    fn load_commit(&mut self, h: &str) {
+        if self.cur.opened.get(h).is_some_and(|l| l.ok().is_some()) {
+            return;
+        }
+        self.cur.opened.insert(h.into(), Load::Wait);
+        let h = h.to_string();
+        let k = h.clone();
+        self.fetch(
+            move |d| git::commit_diff(d, &h),
+            move |app, r| {
+                app.cur.opened.insert(k, Load::from(r));
+                app.sync();
+            },
+        );
+    }
+
+    /// 지금 자리를 기억하고 다른 코드를 연다
+    fn visit(&mut self, m: Mode) {
+        if self.view.as_ref().is_some_and(|v| v.mode == m) {
+            return;
+        }
+        self.remember(self.tab);
+        self.show(m, None, None);
+    }
+
+    fn show(&mut self, m: Mode, at: Option<Anchor>, hit: Option<u32>) {
+        self.seq += 1;
+        let mut v = View::new(self.seq, m, self.shape).at(at);
+        if let Some(n) = hit {
+            v = v.hit(n);
+        }
+        self.view = Some(v);
+        self.uses = None;
+        self.sync();
+    }
+
+    /// 읽어 둔 목록에 맞춰 코드 칸을 고친다
+    fn sync(&mut self) {
+        let Some(mode) = self.view.as_ref().map(|v| v.mode.clone()) else { return };
+        let one = |c: &Change| (c.path.clone(), Some(c.clone()), (c.a.clone(), c.b.clone()));
+        let wait = "불러오는 중".to_string();
+        let r = match &mode {
+            Mode::File(p) => {
+                let b = match &self.cur.rev {
+                    Some(r) => Side::Blob(r.clone()),
+                    None => git::disk(&self.cur.dir, p),
+                };
+                Ok(vec![(p.clone(), None, (Side::None, b))])
+            }
+            Mode::Outside(p) => Ok(vec![(p.to_string_lossy().into_owned(), None, (Side::None, git::disk(p, "")))]),
+            Mode::Diff(p) => match &self.cur.changes {
+                Load::Ok(l) => match l.iter().find(|c| c.path == *p) {
+                    Some(c) => Ok(vec![one(c)]),
+                    None => Err("이 파일에는 이제 커밋하지 않은 변경이 없습니다.".into()),
+                },
+                Load::Err(e) => Err(e.clone()),
+                _ => Err(wait),
+            },
+            Mode::Commit(h, p) => match self.cur.opened.get(h) {
+                Some(Load::Ok(l)) => l.iter().find(|c| c.path == *p).map(|c| vec![one(c)]).ok_or(wait),
+                Some(Load::Err(e)) => Err(e.clone()),
+                _ => Err(wait),
+            },
+            Mode::All => match &self.cur.all {
+                Load::Ok(l) if l.is_empty() => {
+                    Err(format!("{}에서 갈라진 뒤 바뀐 것이 없습니다.", self.against.as_deref().unwrap_or("기준")))
+                }
+                Load::Ok(l) => Ok(l.iter().map(one).collect()),
+                Load::Err(e) => Err(e.clone()),
+                _ => Err(wait),
+            },
+        };
+        let Some(v) = &mut self.view else { return };
+        match r {
+            Ok(l) => v.set(l),
+            // 다시 읽는 동안에는 보던 코드를 그대로 둔다
+            Err(e) => {
+                v.sections.clear();
+                v.note = Some(e);
+            }
+        }
+        self.fill();
+    }
+
+    /// 화면에 들어온 파일을 읽는다
+    pub fn fill(&mut self) {
+        let Some(v) = &mut self.view else { return };
+        let (id, mode, list) = (v.id, v.mode.clone(), v.wanted());
+        for Want { path, change, want, .. } in list {
+            let (store, dir, rev) = (self.cur.store.clone(), self.cur.dir.clone(), self.cur.rev.clone());
+            let outside = if let Mode::Outside(p) = &mode { Some(p.clone()) } else { None };
+            let warm = self.cur.id.live() && python(&path);
+            self.job(
+                true,
+                move || {
+                    let r = match (&change, outside) {
+                        (Some(c), _) => store.diff(&dir, c),
+                        (None, Some(p)) => store::outside(&p),
+                        (None, None) => store.file(&dir, &path, rev.as_deref()),
+                    };
+                    (path, want, r)
+                },
+                move |app, (path, want, r)| {
+                    if let Some(v) = app.view.as_mut().filter(|v| v.id == id) {
+                        v.loaded(&path, want, r);
+                        app.fill();
+                    }
+                    if warm {
+                        app.warm();
+                    }
+                },
+            );
+        }
+    }
+
+    /// 코드가 놓일 크기를 정한다
+    pub fn resize(&mut self, s: Shape) {
+        self.shape = s;
+        if let Some(v) = &mut self.view {
+            v.resize(s);
+        }
+        self.fill();
+    }
+
+    pub fn scroll(&mut self, by: i64) {
+        if let Some(v) = &mut self.view {
+            v.scroll(by);
+        }
+        self.fill();
+    }
+
+    pub fn seek(&mut self, at: u64) {
+        if let Some(v) = &mut self.view {
+            v.seek(at);
+        }
+        self.fill();
+    }
+
+    // 정의와 사용하는 곳
+
+    /// 처음 누를 때 기다리지 않게 ty를 미리 켜 둔다
+    fn warm(&mut self) {
+        let (slot, root, main) = (self.lsp.clone(), self.cur.dir.clone(), self.repo.dir.clone());
+        if slot.try_lock().is_ok_and(|l| l.as_ref().is_some_and(|l| l.root == root)) {
+            return;
+        }
+        // 켜지 못한 이유는 이름을 눌렀을 때 알려 준다
+        self.job(false, move || drop(with_ty(&slot, &root, &main, |_| Ok(()))), |_, ()| {});
+    }
+
+    /// 누르면 이동할 수 있는 이름. 지운 줄, 지난 커밋, 브랜치의 코드에는 없다
+    pub fn name_at(&self, section: usize, line: u32, at: usize) -> Option<(Arc<Doc>, std::ops::Range<usize>)> {
+        let v = self.view.as_ref()?;
+        if !self.cur.id.live() || matches!(v.mode, Mode::Commit(..)) || line == NONE {
+            return None;
+        }
+        let s = v.sections.get(section)?;
+        let Slot::Doc(d) = &s.slot else { return None };
+        let r = python(&s.path).then(|| d.b.word(line as usize, at))??;
+        Some((d.clone(), r))
+    }
+
+    /// 이름의 정의로 간다. 정의한 자리에서 누르면 사용하는 곳을 보여 준다
+    pub fn define(&mut self, section: usize, line: u32, at: usize, click: (u16, u16)) {
+        let Some((doc, r)) = self.name_at(section, line, at) else {
+            if matches!(self.cur.id, Id::Ref(..)) {
+                self.tip_at("브랜치의 코드에서는 정의로 이동하지 않습니다. 워크트리에서 열어 주세요", Some(click));
+            }
+            return;
+        };
+        let Some(v) = &self.view else { return };
+        let word = doc.b.line(line as usize)[r.clone()].to_string();
+        let path = match &v.mode {
+            Mode::Outside(p) => p.clone(),
+            _ => self.cur.dir.join(&v.sections[section].path),
+        };
+        let (id, slot, root, main) = (v.id, self.lsp.clone(), self.cur.dir.clone(), self.repo.dir.clone());
+        self.job(
+            true,
+            move || with_ty(&slot, &root, &main, |l| ask(l, &path, &doc.b, line, r.start as u32)),
+            move |app, r| {
+                if app.view.as_ref().is_none_or(|v| v.id != id) {
+                    return;
+                }
+                match r {
+                    Err(e) => app.tip_at(e, Some(click)),
+                    Ok(Found::Missing) => app.tip_at(format!("{word}의 정의를 찾지 못했습니다"), Some(click)),
+                    Ok(Found::Uses { count: 0, .. }) => {
+                        app.tip_at(
+                            format!("{word}{} 사용하는 곳이 없습니다", text::josa(&word, "을", "를")),
+                            Some(click),
+                        );
+                    }
+                    Ok(Found::Uses { rows, count, files }) => {
+                        app.uses = Some(Uses { word, rows, count, files, pick: 1, top: 0, at: click });
+                    }
+                    Ok(Found::Jump(p)) => app.jump(&p),
+                }
+            },
+        );
+    }
+
+    fn jump(&mut self, p: &Place) {
+        self.remember(self.tab);
+        let m = match p.path.strip_prefix(&self.cur.dir) {
+            // 워크트리 안에 있어도 가상환경의 파일은 목록에 없는 외부 파일이다
+            Ok(r) if !r.starts_with(".venv") => Mode::File(r.to_string_lossy().replace('\\', "/")),
+            _ => Mode::Outside(p.path.clone()),
+        };
+        if let (Mode::File(f), Tab::Files) = (&m, self.tab) {
+            self.unfold(&f.clone());
+            self.stale = true;
+        }
+        self.show(m, None, Some(p.line));
+    }
+
+    pub fn pick_use(&mut self, i: usize) {
+        let Some(UseRow::Line { place, .. }) = self.uses.as_ref().and_then(|u| u.rows.get(i)) else { return };
+        let p = place.clone();
+        self.uses = None;
+        self.jump(&p);
+    }
+
+    pub fn move_use(&mut self, by: i64) {
+        let Some(u) = &mut self.uses else { return };
+        let step = by.signum();
+        let mut i = u.pick as i64;
+        for _ in 0..by.abs() {
+            let mut n = i + step;
+            while matches!(u.rows.get(n as usize), Some(UseRow::File(..))) {
+                n += step;
+            }
+            if n < 0 || n as usize >= u.rows.len() {
+                break;
+            }
+            i = n;
+        }
+        u.pick = i as usize;
+    }
+
+    // 파일 찾기
+
+    pub fn start_find(&mut self) {
+        // stash나 커밋을 보는 중이면 그 전에 보던 폴더에서 찾는다
+        if !self.has(Tab::Files) {
+            let id = self.last.clone();
+            let tab = self.tab;
+            self.remember(tab);
+            if !self.switch(id) {
+                self.back.pop();
+                return;
+            }
+            self.tab = Tab::Files;
+        }
+        let query = self.find.take().map(|f| f.query).unwrap_or_default();
+        let kinds: HashMap<String, Kind> =
+            self.cur.changes.ok().map(|l| l.iter().map(|c| (c.path.clone(), c.kind)).collect()).unwrap_or_default();
+        let files = self.cur.files.ok().cloned();
+        let gone = kinds.iter().filter(|k| *k.1 == Kind::Deleted).count();
+        let wait = files.is_none();
+        let files = files.unwrap_or_default();
+        let total = files.len() + gone;
+        self.find = Some(Find { query, files, kinds, hits: vec![], pick: 0, top: 0, total, wait });
+        self.search();
+    }
+
+    pub fn search(&mut self) {
+        let Some(f) = &mut self.find else { return };
+        let q = f.query.trim().to_lowercase();
+        let gone = f.kinds.iter().filter(|k| *k.1 == Kind::Deleted).map(|k| k.0);
+        let mut hits: Vec<(u8, usize, &String)> = f
+            .files
+            .iter()
+            .chain(gone)
+            .filter_map(|p| {
+                let changed = f.kinds.contains_key(p);
+                if q.is_empty() {
+                    return changed.then_some((0, 0, p));
+                }
+                let low = p.to_lowercase();
+                if !low.contains(&q) {
+                    return None;
+                }
+                let base = low.rsplit('/').next().unwrap_or(&low);
+                let near = if base.starts_with(&q) {
+                    0
+                } else if base.contains(&q) {
+                    1
+                } else {
+                    2
+                };
+                Some((near + if changed { 0 } else { 4 }, p.len(), p))
+            })
+            .collect();
+        hits.sort();
+        f.hits = hits.into_iter().map(|h| h.2.clone()).collect();
+        (f.pick, f.top) = (0, 0);
+    }
+
+    pub fn pick_hit(&mut self, i: usize) {
+        let Some(f) = &self.find else { return };
+        let Some(p) = f.hits.get(i).cloned() else { return };
+        let changed = f.kinds.contains_key(&p);
+        self.find = None;
+        let was = self.tab;
+        self.remember(was);
+        self.cursor = None;
+        self.stale = true;
+        if changed {
+            self.tab = Tab::Changes;
+            self.reveal = true;
+            self.shut.retain(|d| !p.starts_with(d.as_str()));
+            self.show(Mode::Diff(p), None, None);
+        } else {
+            self.tab = Tab::Files;
+            self.unfold(&p);
+            self.show(Mode::File(p), None, None);
+        }
+    }
+
+    /// 목록의 이 줄이 지금 보고 있는 것인지
+    pub fn on(&self, a: &Act) -> bool {
+        let mode = self.view.as_ref().map(|v| &v.mode);
+        match (a, mode) {
+            (Act::Open(id), _) => *id == self.cur.id,
+            (Act::File(p), Some(Mode::File(q) | Mode::Diff(q))) => p == q,
+            (Act::Change(p), Some(Mode::Diff(q))) => p == q,
+            (Act::InAll(p), Some(Mode::All)) => self.path().as_ref() == Some(p),
+            (Act::InCommit(h, p), Some(Mode::Commit(g, q))) => h == g && p == q,
+            (Act::Base(b), _) => self.against.as_ref() == Some(b),
+            _ => false,
+        }
+    }
+
+    /// 뒤에서 하던 일을 모두 반영한다. 시험에서 쓴다
+    pub fn settle(&mut self, rx: &std::sync::mpsc::Receiver<Msg>) {
+        loop {
+            self.tick();
+            let busy = self.pending > 0 || self.wakes.values().any(|w| w.due.is_some()) && !self.poll;
+            match rx.recv_timeout(Duration::from_millis(if busy { 20 } else { 1 })) {
+                Ok(Msg::Done(f)) => f(self),
+                Ok(Msg::Dirty(d)) => self.dirty(d),
+                Ok(Msg::Input(_)) => {}
+                Err(_) if busy => {}
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+const FLASH: Duration = Duration::from_millis(2000);
+/// 마우스가 목록 위에서 이만큼 쉬면 순서를 다시 맞춘다
+const CALM: Duration = Duration::from_millis(1500);
+
+impl Target {
+    fn new(id: Id, name: String, dir: PathBuf, rev: Option<String>, head: String, store: &Arc<Store>) -> Self {
+        Self {
+            id,
+            name,
+            dir,
+            rev,
+            head,
+            store: store.clone(),
+            refs: None,
+            files: Load::No,
+            changes: Load::No,
+            commits: Load::No,
+            all: Load::No,
+            all_of: None,
+            opened: HashMap::new(),
+        }
+    }
+}
+
+pub fn short(h: &str) -> &str {
+    h.get(..7).unwrap_or(h)
+}
+
+pub fn python(p: &str) -> bool {
+    p.ends_with(".py") || p.ends_with(".pyi")
+}
+
+fn tips_of(r: &Refs, base: Option<&str>) -> Vec<String> {
+    base.map(|b| r.tips(b)).unwrap_or_default()
+}
+
+fn with_ty<T>(slot: &Mutex<Option<Lsp>>, root: &Path, main: &Path, f: impl FnOnce(&mut Lsp) -> Res<T>) -> Res<T> {
+    let mut l = lock(slot);
+    if l.as_mut().is_none_or(|l| l.root != root || !l.alive()) {
+        *l = None;
+        let ty = lsp::find_ty(root, main)
+            .ok_or("ty를 찾지 못했습니다. `uv tool install ty`로 설치하면 정의로 이동할 수 있습니다")?;
+        *l = Some(Lsp::start(&ty, root, lsp::python(root, main).as_deref())?);
+    }
+    match l.as_mut() {
+        Some(l) => f(l),
+        None => Err("ty를 켜지 못했습니다".into()),
+    }
+}
+
+fn ask(l: &mut Lsp, path: &Path, src: &Text, line: u32, col: u32) -> Res<Found> {
+    l.show(path, &src.src)?;
+    let defs = l.define(path, line, col)?;
+    let Some(p) = defs.first() else { return Ok(Found::Missing) };
+    // 없는 패키지의 이름을 물으면 ty는 그 이름을 가져온 import 문을 답한다
+    let other;
+    let t = if same(&p.path, path) {
+        src
+    } else {
+        other = plain(&p.path);
+        &other
+    };
+    let row = p.line as usize;
+    if row < t.len() && p.end > p.col && syntax::imported(&t.src, t.start(row) + p.col as usize) {
+        return Ok(Found::Missing);
+    }
+    let here = |p: &Place| p.line == line && (p.col..=p.end).contains(&col) && same(&p.path, path);
+    if !defs.iter().any(here) {
+        return Ok(Found::Jump(p.clone()));
+    }
+    let list = l.uses(path, line, col)?;
+    let count = list.len();
+    let mut rows = vec![];
+    let mut files = 0;
+    for g in list.chunk_by(|a, b| a.path == b.path) {
+        files += 1;
+        let name = g[0].path.strip_prefix(&l.root).unwrap_or(&g[0].path).to_string_lossy().replace('\\', "/");
+        rows.push(UseRow::File(name, g.len()));
+        let t = plain(&g[0].path);
+        rows.extend(g.iter().map(|p| UseRow::Line { place: p.clone(), text: t.line(p.line as usize).into() }));
+    }
+    Ok(Found::Uses { rows, count, files })
+}
+
+/// 색 없는 글자. 그사이 지워진 파일이면 비어 있다
+fn plain(p: &Path) -> Text {
+    std::fs::read(p).map(|b| Text::new(String::from_utf8_lossy(&b).into_owned())).unwrap_or_default()
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    a == b || git::canon(a) == git::canon(b)
+}

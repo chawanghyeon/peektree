@@ -1,0 +1,1070 @@
+//! 화면을 그리고, 클릭과 키를 앱의 동작으로 바꾼다.
+
+use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, short};
+use crate::diff::{Doc, NONE, Row};
+use crate::git::Kind;
+use crate::side::{self, Item, Seg};
+use crate::text::{self, Text, cells, clip, number, width};
+use crate::theme::{self, bold, fg};
+use crate::view::{GUTTER, Mode, Piece, Shape, Slot};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use std::time::Instant;
+
+/// 화면에 그려진 코드 한 조각. 누른 자리의 글자를 찾는 데 쓴다
+struct Span {
+    y: u16,
+    x: u16,
+    end: u16,
+    section: usize,
+    line: u32,
+    from: usize,
+    to: usize,
+}
+
+#[derive(Default)]
+pub struct Ui {
+    items: Vec<Item>,
+    wide: u16,
+    hots: Vec<(Rect, Hot)>,
+    code: Vec<Span>,
+    side: Rect,
+    list: Rect,
+    body: Rect,
+    /// 떠 있는 창
+    popup: Option<Rect>,
+    mouse: Option<(u16, u16)>,
+    /// Cmd나 Ctrl을 누르고 있는지
+    held: bool,
+    drag: bool,
+    few_colors: bool,
+    /// Cmd가 눌렸는지 묻는 방법. 터미널은 Cmd를 알려 주지 않는다
+    command: Option<fn() -> bool>,
+}
+
+/// 한 줄에 글자를 놓고 다음 칸을 답한다
+fn put(buf: &mut Buffer, x: u16, y: u16, end: u16, s: &str, style: Style) -> u16 {
+    let mut x = x;
+    for c in cells(s) {
+        let w = c.width as u16;
+        if x + w > end {
+            break;
+        }
+        glyph(buf, x, y, c.text, w, style);
+        x += w;
+    }
+    x
+}
+
+fn glyph(buf: &mut Buffer, x: u16, y: u16, s: &str, w: u16, style: Style) {
+    // 탭은 빈칸 여러 개라 칸마다 하나씩 놓는다
+    let blank = s.starts_with(' ');
+    for i in 0..w {
+        let Some(c) = buf.cell_mut((x + i, y)) else { return };
+        c.set_symbol(if i == 0 && !blank { s } else { " " }).set_style(style);
+    }
+}
+
+fn paint(buf: &mut Buffer, r: Rect, bg: Color) {
+    let r = r.intersection(buf.area);
+    for y in r.top()..r.bottom() {
+        for x in r.left()..r.right() {
+            buf[(x, y)].reset();
+            buf[(x, y)].set_bg(bg).set_fg(theme::INK);
+        }
+    }
+}
+
+impl Ui {
+    pub fn new(few_colors: bool, command: Option<fn() -> bool>) -> Self {
+        Self { few_colors, command, ..Self::default() }
+    }
+
+    pub fn draw(&mut self, app: &mut App, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let a = buf.area;
+        self.hots.clear();
+        self.code.clear();
+        self.popup = None;
+        paint(buf, a, theme::BG);
+        if a.width < 40 || a.height < 8 {
+            put(buf, a.x, a.y, a.right(), "창을 더 크게 해 주세요", fg(theme::SOFT));
+            return None;
+        }
+        let w = match a.width {
+            140.. => (a.width as u32 * 32 / 100).clamp(50, 64) as u16,
+            92.. => 46,
+            _ => a.width / 2,
+        };
+        self.side = Rect::new(a.x, a.y, w, a.height - 1);
+        self.list = Rect::new(a.x, a.y + 4, w, a.height - 5);
+        self.body = Rect::new(a.x + w, a.y + 3, a.width - w, a.height - 4);
+        paint(buf, self.side, theme::SIDE);
+        self.head(app, buf);
+        self.list(app, buf);
+        self.title(app, buf);
+        self.code(app, buf);
+        self.foot(app, buf);
+        self.uses(app, buf);
+        let cursor = self.find(app, buf);
+        self.tip(app, buf);
+        if self.few_colors {
+            theme::reduce(buf);
+        }
+        cursor
+    }
+
+    fn over(&self, r: Rect) -> bool {
+        self.popup.is_none() && self.mouse.is_some_and(|m| r.contains(m.into()))
+    }
+
+    fn head(&mut self, app: &App, buf: &mut Buffer) {
+        let (r, y) = (self.side, self.side.y + 1);
+        let find = "⌕ 파일 찾기";
+        let fx = r.right() - 2 - width(find) as u16;
+        let now = match &app.cur.id {
+            Id::Tree(p) if app.trees.iter().any(|t| t.main && t.path == *p) => "메인 폴더",
+            _ => &app.cur.name,
+        };
+        let x = put(buf, r.x + 2, y, fx, &app.repo.name, bold(theme::STRONG));
+        let x = put(buf, x, y, fx, " › ", fg(theme::SOFT));
+        put(buf, x, y, fx - 1, &clip(now, (fx - 1).saturating_sub(x) as usize), bold(theme::POINTER));
+        let fr = Rect::new(fx, y, width(find) as u16, 1);
+        put(buf, fx, y, r.right(), find, fg(if self.over(fr) { theme::STRONG } else { theme::SOFT }));
+        self.hots.push((fr, Hot::Find));
+
+        let tabs: Vec<(Tab, &str, Option<usize>)> = app
+            .tabs()
+            .into_iter()
+            .map(|t| match (t, &app.cur.id) {
+                (Tab::Git, _) => (t, "Git", None),
+                (Tab::Files, _) => (t, "전체 파일", None),
+                (Tab::All, _) => (t, "전체 diff", None),
+                (Tab::Changes, Id::Stash(_)) => (t, "넣어 둔 변경", app.cur.changes.ok().map(Vec::len)),
+                (Tab::Changes, Id::Commit(_)) => (t, app.cur.name.as_str(), None),
+                (Tab::Changes, _) => (t, "미커밋", app.cur.changes.ok().map(Vec::len)),
+                (Tab::Commits, _) => (t, "커밋", app.cur.commits.ok().map(Vec::len)),
+            })
+            .collect();
+        let label = |t: &(Tab, &str, Option<usize>), n: bool| match t.2.filter(|_| n) {
+            Some(c) => format!("{} {}", t.1, number(c)),
+            None => t.1.to_string(),
+        };
+        // 자리가 모자라면 여백을 줄이고, 그래도 모자라면 개수를 뺀다
+        let need = |pad: usize, n: bool| tabs.iter().map(|t| width(&label(t, n)) + pad * 2).sum::<usize>() + 2;
+        let room = r.width as usize;
+        let (pad, n) = if need(1, true) <= room { (1, true) } else { (usize::from(need(1, false) <= room), false) };
+        let mut x = r.x + 1;
+        for t in &tabs {
+            let s = format!("{0}{1}{0}", " ".repeat(pad), label(t, n));
+            let hot = Rect::new(x, y + 1, width(&s) as u16, 1);
+            let style = if t.0 == app.tab {
+                bold(theme::BG).bg(theme::INK)
+            } else if self.over(hot) {
+                fg(theme::STRONG).bg(theme::ON)
+            } else {
+                fg(theme::SOFT)
+            };
+            x = put(buf, x, y + 1, r.right(), &s, style);
+            self.hots.push((hot, Hot::Tab(t.0)));
+            if pad == 0 {
+                x += 1;
+            }
+        }
+    }
+
+    fn list(&mut self, app: &mut App, buf: &mut Buffer) {
+        let r = self.list;
+        if app.stale || self.wide != r.width {
+            self.items = side::items(app, r.width as usize);
+            self.wide = r.width;
+            app.stale = false;
+        }
+        let h = r.height as usize;
+        let max = self.items.len().saturating_sub(h);
+        let mut top = app.tops.get(&app.tab).copied().unwrap_or(0).min(max);
+        if let Some(c) = &mut app.cursor {
+            *c = (*c).min(self.items.len().saturating_sub(1));
+        }
+        if std::mem::take(&mut app.reveal) {
+            let at = app.cursor.or_else(|| self.items.iter().position(|i| i.act.as_ref().is_some_and(|a| app.on(a))));
+            // 읽는 중이면 다 읽은 뒤에 다시 찾는다
+            let wait = app.cursor.is_none() && matches!(app.cur.files, Load::Wait);
+            app.reveal = at.is_none() && wait;
+            if let Some(i) = at {
+                let pins = self.items[..i].iter().filter(|x| x.pin).count();
+                if i < top + pins || i >= top + h {
+                    let near = app.cursor.is_some();
+                    top = if !near {
+                        i.saturating_sub(h / 2)
+                    } else if i >= top + h {
+                        i + 1 - h
+                    } else {
+                        i.saturating_sub(pins)
+                    }
+                    .min(max);
+                }
+            }
+        }
+        app.tops.insert(app.tab, top);
+        // 고정한 줄은 목록을 내려도 위에 남는다
+        let pins: Vec<usize> = (0..top).filter(|&i| self.items[i].pin).collect();
+        for row in 0..h {
+            let i = pins.get(row).copied().unwrap_or(top + row);
+            if i >= self.items.len() {
+                break;
+            }
+            self.item(app, buf, i, r.y + row as u16);
+        }
+        let all = self.items.len() as u64;
+        bar(buf, Rect::new(r.right() - 1, r.y, 1, r.height), top as u64, all, theme::SIDE);
+    }
+
+    fn item(&mut self, app: &App, buf: &mut Buffer, i: usize, y: u16) {
+        let r = Rect::new(self.list.x, y, self.list.width, 1);
+        let it = &self.items[i];
+        let on = it.act.as_ref().is_some_and(|a| app.on(a));
+        let pick = app.cursor == Some(i);
+        let bg = if on {
+            theme::ON
+        } else if it.act.is_some() && (pick || self.over(r) || self.under(i, y)) {
+            theme::HOVER
+        } else if it.fresh {
+            theme::FRESH
+        } else {
+            theme::SIDE
+        };
+        paint(buf, r, bg);
+        let end = r.right() - 1;
+        let right: usize = it.right.iter().map(|s| width(&s.text)).sum();
+        let edge = end.saturating_sub(right as u16);
+        let style = |s: &Seg| if on && s.name { s.style.fg(theme::STRONG) } else { s.style };
+        let mut x = r.x;
+        let stop = edge.saturating_sub(u16::from(right > 0));
+        for (k, s) in it.left.iter().enumerate() {
+            let room = stop.saturating_sub(x) as usize;
+            let last = k + 1 == it.left.len();
+            let t = if last || s.name { clip(&s.text, room) } else { s.text.clone() };
+            let from = x;
+            x = put(buf, x, y, stop, &t, style(s));
+            if let Some(a) = &s.act {
+                let hot = Rect::new(from, y, x - from, 1);
+                if self.over(hot) {
+                    buf.set_style(hot, fg(theme::STRONG).bg(theme::ON));
+                }
+                self.hots.push((hot, Hot::Act(a.clone())));
+            }
+        }
+        let mut x = edge;
+        for s in &it.right {
+            x = put(buf, x, y, end, &s.text, style(s));
+        }
+        for g in 0..it.guides as u16 {
+            let at = r.x + 2 + g * 2;
+            if buf[(at, y)].symbol() == " " {
+                glyph(buf, at, y, "│", 1, fg(theme::GUIDE));
+            }
+        }
+        if on || pick {
+            glyph(buf, r.x, y, "❯", 1, fg(theme::POINTER));
+        }
+        if let Some(a) = &it.act {
+            self.hots.push((r, Hot::Act(a.clone())));
+        }
+    }
+
+    /// 여러 줄로 놓인 커밋은 어느 줄에 마우스가 있어도 함께 밝아진다
+    fn under(&self, i: usize, y: u16) -> bool {
+        let Some((x, m)) = self.mouse.filter(|m| self.popup.is_none() && self.list.contains((*m).into())) else {
+            return false;
+        };
+        let j = i as i64 + m as i64 - y as i64;
+        let (a, b) = (j.min(i as i64), j.max(i as i64));
+        x < self.list.right()
+            && a >= 0
+            && matches!(self.items[i].act, Some(Act::Commit(_)))
+            && (b - a) < 50
+            && (a..=b).all(|k| self.items.get(k as usize).is_some_and(|t| t.act == self.items[i].act))
+    }
+
+    fn title(&mut self, app: &App, buf: &mut Buffer) {
+        let (y, end) = (self.body.y - 2, self.body.right() - 1);
+        let x = self.body.x + 2;
+        let back = Rect::new(x, y, 6, 1);
+        let on = app.can_back();
+        let color = if !on {
+            theme::OFF
+        } else if self.over(back) {
+            theme::STRONG
+        } else {
+            theme::SOFT
+        };
+        let mut x = put(buf, x, y, end, "← 뒤로", fg(color)) + 2;
+        if on {
+            self.hots.push((back, Hot::Back));
+        }
+        let Some(v) = &app.view else { return };
+        let soft = fg(theme::SOFT);
+        let mut tail: Vec<Seg> = vec![];
+        let mut say = |s: String, st: Style| tail.push(Seg { text: s, style: st, act: None, name: false });
+        let change = v.sections.first().and_then(|s| s.change.as_ref()).filter(|_| !v.all());
+        if let Some(c) = change {
+            let k = match c.kind {
+                Kind::Added => "추가",
+                Kind::Modified => "수정",
+                Kind::Deleted => "삭제",
+                Kind::Renamed => "이름 변경",
+            };
+            say(format!("  {k}"), soft);
+            for s in side::count(c) {
+                say(s.text, s.style);
+            }
+            if let Some(o) = &c.old {
+                say(format!("  이전 이름 {o}"), soft);
+            }
+        }
+        if let Some(n) = v.hit {
+            say(format!("  {}번 줄", number(n as usize + 1)), soft);
+        }
+        let path = match &v.mode {
+            Mode::All => {
+                let b = app.against.as_deref().unwrap_or("기준");
+                x = put(buf, x, y, end, &format!("{b}에서 갈라진 뒤 바뀐 전부"), fg(theme::STRONG));
+                let more = if app.cur.id.live() { ", 커밋하지 않은 변경 포함" } else { "" };
+                put(buf, x, y, end, &format!("  {}개 파일{more}", number(v.sections.len())), soft);
+                return;
+            }
+            Mode::Outside(p) => {
+                let s = p.to_string_lossy().replace('\\', "/");
+                let (what, cut) = match s.find("/site-packages/") {
+                    Some(i) => ("외부 패키지", i + 15),
+                    None => (
+                        "Python 표준 라이브러리",
+                        s.rfind("/stdlib/").map(|i| i + 8).or_else(|| std_root(&s)).unwrap_or(0),
+                    ),
+                };
+                let main = p.starts_with(app.repo.dir.join(".venv")) && app.cur.dir != app.repo.dir;
+                say(format!("  {}{what}", if main { "메인 폴더의 가상환경에 설치된 " } else { "" }), soft);
+                s[cut..].to_string()
+            }
+            Mode::Commit(h, p) => {
+                say(format!("  커밋 {}", short(h)), soft);
+                p.clone()
+            }
+            Mode::File(p) | Mode::Diff(p) => p.clone(),
+        };
+        let room = (end.saturating_sub(x)) as usize;
+        let need: usize = tail.iter().map(|s| width(&s.text)).sum();
+        let (dir, name) =
+            path.rsplit_once('/').map_or((String::new(), path.as_str()), |(d, n)| (d.replace('/', " › ") + " › ", n));
+        // 좁으면 폴더부터 줄인다
+        let dir = if width(&dir) + width(name) + need <= room {
+            dir
+        } else {
+            clip(&dir, room.saturating_sub(width(name) + need))
+        };
+        x = put(buf, x, y, end, &dir, soft);
+        x = put(buf, x, y, end, name, fg(theme::STRONG));
+        for s in tail {
+            x = put(buf, x, y, end, &s.text, s.style);
+        }
+    }
+
+    fn code(&mut self, app: &mut App, buf: &mut Buffer) {
+        let r = self.body;
+        // 오른쪽 끝 한 칸은 위치를 보여 주는 막대다
+        let shape = Shape { width: r.width - 1, height: r.height };
+        if app.shape != shape {
+            app.resize(shape);
+        }
+        let hint = |buf: &mut Buffer, t: &str| put(buf, r.x + 2, r.y, r.right(), t, fg(theme::SOFT));
+        let Some(v) = &app.view else {
+            hint(buf, "왼쪽에서 파일을 고르면 여기에 코드가 나옵니다.");
+            return;
+        };
+        if let Some(n) = &v.note {
+            hint(buf, n);
+            return;
+        }
+        let area = Rect::new(r.x, r.y, r.width - 1, r.height);
+        for ((i, p), y) in v.screen().zip(area.top()..area.bottom()) {
+            let s = &v.sections[i];
+            match (&s.slot, p) {
+                (_, Piece::Name) => name_row(buf, area, y, s),
+                (Slot::Note(n), Piece::Note) => {
+                    put(buf, area.x + 2, y, area.right(), n, fg(theme::SOFT));
+                }
+                (Slot::Empty, Piece::Note) => {
+                    put(buf, area.x + 2, y, area.right(), "불러오는 중", fg(theme::SOFT));
+                }
+                (Slot::Doc(d), Piece::Code { row, part }) => {
+                    self.row(buf, area, y, d, row, part, i, v.hit.filter(|_| !v.all()));
+                }
+                _ => {}
+            }
+        }
+        // 파일 이름은 그 파일을 읽는 동안 맨 위에 남는다
+        if v.all() && v.top.1 > 0 && !matches!(v.piece(v.top.0, v.top.1), Piece::Blank) {
+            name_row(buf, area, area.y, &v.sections[v.top.0]);
+            self.code.retain(|c| c.y != area.y);
+        }
+        let (at, all) = v.extent();
+        let b = Rect::new(r.right() - 1, r.y, 1, r.height);
+        if bar(buf, b, at, all, theme::BG) {
+            self.hots.push((b, Hot::Bar));
+        }
+        self.link(app, buf);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        buf: &mut Buffer,
+        a: Rect,
+        y: u16,
+        d: &Doc,
+        row: usize,
+        part: u32,
+        section: usize,
+        hit: Option<u32>,
+    ) {
+        let half = a.width / 2;
+        let split = d.diff && Shape { width: a.width, height: 0 }.split();
+        let left = Rect::new(a.x, y, if split { half } else { a.width }, 1);
+        let right = Rect::new(a.x + half, y, a.width - half, 1);
+        let mut side = |buf: &mut Buffer, r: Rect, t: &Text, line: u32, part: u32, look: Look, new: u32| {
+            // 양쪽의 폭이 한 칸 다를 수 있어 왼쪽 폭으로 줄을 나눈다
+            let w = (left.width.saturating_sub(GUTTER + 1)).max(8) as usize;
+            if let Some((from, to)) = code_line(buf, r, w, t, line, part, look)
+                && new != NONE
+            {
+                self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), section, line: new, from, to });
+            }
+        };
+        match d.rows[row] {
+            Row::Gap(n) => {
+                paint(buf, Rect::new(a.x, y, a.width, 1), theme::SIDE);
+                put(buf, a.x + GUTTER, y, a.right(), &format!("바뀌지 않은 {}줄", number(n as usize)), fg(theme::DIM));
+            }
+            Row::Line(b) => {
+                let look = if hit == Some(b) { Look::Hit } else { Look::Same };
+                side(buf, left, &d.b, b, part, look, b);
+            }
+            Row::Same(a_, b) if split => {
+                side(buf, left, &d.a, a_, part, Look::Same, b);
+                side(buf, right, &d.b, b, part, Look::Same, b);
+                divide(buf, right.x, y);
+            }
+            Row::Same(_, b) => side(buf, left, &d.b, b, part, Look::Same, b),
+            Row::Changed(a_, b) if split => {
+                side(buf, left, &d.a, a_, part, Look::Old, NONE);
+                side(buf, right, &d.b, b, part, Look::New, b);
+                divide(buf, right.x, y);
+            }
+            Row::Changed(a_, b) => {
+                let w = (left.width.saturating_sub(GUTTER + 1)).max(8) as usize;
+                let tall = if a_ == NONE { 0 } else { 1 + text::wraps(d.a.line(a_ as usize), w).len() as u32 };
+                if part < tall {
+                    side(buf, left, &d.a, a_, part, Look::Old, NONE);
+                } else {
+                    side(buf, left, &d.b, b, part - tall, Look::New, b);
+                }
+            }
+        }
+    }
+
+    /// 마우스 아래에 있는 코드의 줄과 글자 위치
+    fn code_at(&self, app: &App, (x, y): (u16, u16)) -> Option<(usize, u32, usize)> {
+        let s = self.code.iter().find(|s| s.y == y && (s.x..s.end).contains(&x))?;
+        let Slot::Doc(d) = &app.view.as_ref()?.sections[s.section].slot else { return None };
+        let mut at = s.x;
+        for c in cells(d.b.line(s.line as usize)).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
+            at += c.width as u16;
+            if x < at {
+                return Some((s.section, s.line, c.at));
+            }
+        }
+        None
+    }
+
+    /// Cmd를 누른 채 이름 위에 있으면 밑줄을 긋는다
+    fn link(&self, app: &App, buf: &mut Buffer) {
+        if !self.held || app.uses.is_some() || app.find.is_some() {
+            return;
+        }
+        let Some(m) = self.mouse else { return };
+        let Some((section, line, at)) = self.code_at(app, m) else { return };
+        let Some((d, r)) = app.name_at(section, line, at) else { return };
+        let mine = self.code.iter().find(|s| s.y == m.1 && (s.x..s.end).contains(&m.0)).map(|s| s.x);
+        for s in self.code.iter().filter(|s| s.section == section && s.line == line && Some(s.x) == mine) {
+            let mut x = s.x;
+            for c in cells(d.b.line(line as usize)).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
+                if r.contains(&c.at) {
+                    let style = fg(theme::LINK).add_modifier(Modifier::UNDERLINED);
+                    buf.set_style(Rect::new(x, s.y, c.width as u16, 1), style);
+                }
+                x += c.width as u16;
+            }
+        }
+    }
+
+    fn foot(&mut self, app: &App, buf: &mut Buffer) {
+        let a = buf.area;
+        let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
+        paint(buf, r, theme::SIDE);
+        let key = if self.command.is_some() { "cmd" } else { "ctrl" };
+        let t = format!(
+            "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기 · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
+        );
+        put(buf, r.x + 2, r.y, r.right() - 1, &clip(&t, r.width as usize - 4), fg(theme::SOFT));
+        let _ = app;
+    }
+
+    fn tip(&mut self, app: &App, buf: &mut Buffer) {
+        let Some(t) = &app.tip else { return };
+        let a = buf.area;
+        let style = fg(theme::STRONG).bg(theme::FRESH);
+        let s = format!(" {} ", clip(&t.text, a.width as usize - 2));
+        let w = width(&s) as u16;
+        let (x, y) = match t.at {
+            // 누른 이름을 가리지 않게 바로 아랫줄에 둔다
+            Some((x, y)) => (x.min(a.right() - w), if y + 1 < a.bottom() { y + 1 } else { y.saturating_sub(1) }),
+            None => (a.x, a.bottom() - 1),
+        };
+        if t.at.is_none() {
+            paint(buf, Rect::new(a.x, y, a.width, 1), theme::FRESH);
+        }
+        put(buf, x, y, a.right(), &s, style);
+    }
+
+    /// 떠 있는 창의 바탕과 테두리. 안쪽 자리를 답한다
+    fn window(&mut self, buf: &mut Buffer, r: Rect) -> Rect {
+        for c in &mut buf.content {
+            let dim = |c: Color| match c {
+                Color::Rgb(r, g, b) => {
+                    Color::Rgb((r as u16 * 3 / 5) as u8, (g as u16 * 3 / 5) as u8, (b as u16 * 3 / 5) as u8)
+                }
+                c => c,
+            };
+            (c.fg, c.bg) = (dim(c.fg), dim(c.bg));
+        }
+        paint(buf, r, theme::SIDE);
+        let s = fg(theme::LINE);
+        for x in r.left() + 1..r.right() - 1 {
+            glyph(buf, x, r.top(), "─", 1, s);
+            glyph(buf, x, r.bottom() - 1, "─", 1, s);
+        }
+        for y in r.top() + 1..r.bottom() - 1 {
+            glyph(buf, r.left(), y, "│", 1, s);
+            glyph(buf, r.right() - 1, y, "│", 1, s);
+        }
+        for (x, y, c) in [
+            (r.left(), r.top(), "┌"),
+            (r.right() - 1, r.top(), "┐"),
+            (r.left(), r.bottom() - 1, "└"),
+            (r.right() - 1, r.bottom() - 1, "┘"),
+        ] {
+            glyph(buf, x, y, c, 1, s);
+        }
+        self.popup = Some(r);
+        // 뒤에 있는 것은 눌리지 않는다
+        self.hots.clear();
+        Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2)
+    }
+
+    fn uses(&mut self, app: &mut App, buf: &mut Buffer) {
+        let mouse = self.mouse;
+        let Some(u) = &mut app.uses else { return };
+        let a = buf.area;
+        let w = 110.min(a.width - 2);
+        let h = (u.rows.len() as u16 + 4).min((a.height * 3 / 5).max(8)).min(a.height - 2);
+        let x = u.at.0.saturating_sub(4).clamp(a.x + 1, a.right() - 1 - w);
+        // 누른 줄 아래에, 자리가 없으면 위에 둔다
+        let y = if u.at.1 + 1 + h < a.bottom() { u.at.1 + 1 } else { u.at.1.saturating_sub(h) };
+        let r = self.window(buf, Rect::new(x, y, w, h));
+        let t = format!("{} 사용 {}곳, 파일 {}개", u.word, number(u.count), number(u.files));
+        put(buf, r.x + 2, r.y, r.right() - 1, &t, bold(theme::STRONG));
+        let n = r.height.saturating_sub(2) as usize;
+        u.top = u.top.min(u.rows.len().saturating_sub(n));
+        for (i, y) in (u.top..u.rows.len()).zip(r.y + 2..r.bottom()) {
+            let line = Rect::new(r.x, y, r.width, 1);
+            match &u.rows[i] {
+                UseRow::File(p, n) => {
+                    let (dir, name) = p.rsplit_once('/').unwrap_or(("", p));
+                    let x = put(buf, r.x + 2, y, r.right() - 6, name, bold(theme::INK));
+                    put(buf, x + 1, y, r.right() - 6, dir, fg(theme::SOFT));
+                    let c = number(*n);
+                    put(buf, r.right() - 2 - width(&c) as u16, y, r.right(), &c, fg(theme::SOFT));
+                }
+                UseRow::Line { place, text } => {
+                    let over = mouse.is_some_and(|m| line.contains(m.into()));
+                    if i == u.pick || over {
+                        paint(buf, line, if i == u.pick { theme::ON } else { theme::HOVER });
+                    }
+                    if i == u.pick {
+                        glyph(buf, r.x, y, "❯", 1, fg(theme::POINTER));
+                    }
+                    let no = (place.line + 1).to_string();
+                    put(buf, r.x + 7 - (no.len() as u16).min(5), y, r.right(), &no, fg(theme::DIM));
+                    let (s, e) = (place.col as usize, place.end as usize);
+                    let (Some(head), Some(word), Some(rest)) = (text.get(..s), text.get(s..e), text.get(e..)) else {
+                        continue;
+                    };
+                    // 이름이 화면 밖에 있으면 앞을 자른다
+                    let mut head = head.trim_start().to_string();
+                    let room = (r.width as usize).saturating_sub(24 + width(word));
+                    if width(&head) > room {
+                        let cut = head.char_indices().rev().nth(room.min(40)).map_or(0, |c| c.0);
+                        head = format!("…{}", &head[cut..]);
+                    }
+                    let end = r.right() - 1;
+                    let x = put(buf, r.x + 9, y, end, &head, fg(theme::INK));
+                    let x = put(buf, x, y, end, word, bold(theme::MATCH));
+                    put(buf, x, y, end, rest, fg(theme::INK));
+                    self.hots.push((line, Hot::Use(i)));
+                }
+            }
+        }
+        let b = Rect::new(r.right() - 1, r.y + 2, 1, r.height - 2);
+        bar(buf, b, u.top as u64, u.rows.len() as u64, theme::SIDE);
+    }
+
+    fn find(&mut self, app: &mut App, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let mouse = self.mouse;
+        let where_ = app.cur.name.clone();
+        let f = app.find.as_mut()?;
+        let a = buf.area;
+        let w = 100.min(a.width - 2);
+        let h = (a.height * 3 / 5).clamp(8, 26).min(a.height - 1);
+        let r = self.window(buf, Rect::new(a.x + (a.width - w) / 2, a.y + (a.height / 12).min(3), w, h));
+        let x = put(buf, r.x + 1, r.y, r.right(), "⌕ ", fg(theme::SOFT));
+        let room = (r.right() - 2 - x) as usize;
+        // 긴 이름을 치면 끝이 보이게 한다
+        let mut q = f.query.as_str();
+        while width(q) > room {
+            q = &q[q.chars().next().map_or(0, char::len_utf8)..];
+        }
+        let cursor = put(buf, x, r.y, r.right(), q, fg(theme::STRONG));
+        if f.query.is_empty() {
+            put(buf, x, r.y, r.right(), "파일 이름", fg(theme::SOFT));
+        }
+        let n = r.height.saturating_sub(4) as usize;
+        let max = f.hits.len().saturating_sub(n);
+        f.top = f.top.min(max);
+        if f.hits.is_empty() {
+            let t = match (f.wait, f.query.trim().is_empty()) {
+                (true, _) => "불러오는 중",
+                (_, true) => "찾을 파일 이름을 치세요.",
+                _ => "그런 이름의 파일이 없습니다.",
+            };
+            put(buf, r.x + 2, r.y + 2, r.right(), t, fg(theme::SOFT));
+        }
+        let q = f.query.trim().to_lowercase();
+        for (i, y) in (f.top..f.hits.len()).zip(r.y + 2..r.y + 2 + n as u16) {
+            let line = Rect::new(r.x, y, r.width, 1);
+            if i == f.pick || mouse.is_some_and(|m| line.contains(m.into())) {
+                paint(buf, line, if i == f.pick { theme::ON } else { theme::HOVER });
+            }
+            if i == f.pick {
+                glyph(buf, r.x, y, "❯", 1, fg(theme::POINTER));
+            }
+            let p = &f.hits[i];
+            let k = f.kinds.get(p).copied();
+            if let Some(k) = k {
+                put(buf, r.x + 2, y, r.right(), side::letter(k), side::kind_style(Some(k)));
+            }
+            let (dir, name) = p.rsplit_once('/').unwrap_or(("", p));
+            let end = r.right() - 1;
+            let style = side::kind_style(k);
+            // 소문자로 바꾸면 길이가 달라지는 글자가 있으면 표시하지 않는다
+            let low = name.to_lowercase();
+            let at = (!q.is_empty() && low.len() == name.len()).then(|| low.find(&q)).flatten();
+            let mut x = r.x + 5;
+            match at.and_then(|s| Some((name.get(..s)?, name.get(s..s + q.len())?, name.get(s + q.len()..)?))) {
+                Some((h, m, t)) => {
+                    x = put(buf, x, y, end, h, style);
+                    x = put(buf, x, y, end, m, bold(theme::MATCH));
+                    x = put(buf, x, y, end, t, style);
+                }
+                None => x = put(buf, x, y, end, name, style),
+            }
+            let dir = if dir.is_empty() { "최상위 폴더" } else { dir };
+            put(buf, x + 2, y, end, &clip(dir, end.saturating_sub(x + 2) as usize), fg(theme::SOFT));
+            self.hots.push((line, Hot::Hit(i)));
+        }
+        let t = format!(
+            "{where_}의 파일 {}개 중 {}개{}",
+            number(f.total),
+            number(f.hits.len()),
+            if q.is_empty() { " (고친 파일)" } else { "" }
+        );
+        put(buf, r.x + 2, r.bottom() - 1, r.right() - 1, &t, fg(theme::SOFT));
+        Some((cursor.min(r.right() - 1), r.y))
+    }
+
+    // 입력
+
+    /// 화면을 다시 그려야 하면 참
+    pub fn event(&mut self, app: &mut App, e: Event) -> bool {
+        match e {
+            Event::Key(k) if k.kind != KeyEventKind::Release => self.key(app, k),
+            Event::Mouse(m) => return self.mouse(app, m),
+            Event::Paste(s) => {
+                if let Some(f) = &mut app.find {
+                    f.query.extend(s.chars().filter(|c| !c.is_control()));
+                    app.search();
+                }
+            }
+            Event::Resize(..) => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn mouse(&mut self, app: &mut App, m: MouseEvent) -> bool {
+        let at = (m.column, m.row);
+        let moved = self.mouse.replace(at) != Some(at);
+        let held = m.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+            || self.command.is_some_and(|f| f());
+        let changed = std::mem::replace(&mut self.held, held) != held;
+        let popup = app.find.is_some() || app.uses.is_some();
+        if app.tab == Tab::Git && self.list.contains(at.into()) && !popup {
+            app.hover = Some(Instant::now());
+        }
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.click(app, at),
+            MouseEventKind::Down(MouseButton::Right) if held => self.click(app, at),
+            MouseEventKind::Drag(MouseButton::Left) if self.drag => self.seek(app, at.1),
+            MouseEventKind::Up(_) => self.drag = false,
+            MouseEventKind::ScrollDown => self.wheel(app, at, 3),
+            MouseEventKind::ScrollUp => self.wheel(app, at, -3),
+            _ => return moved || changed,
+        }
+        true
+    }
+
+    fn wheel(&mut self, app: &mut App, at: (u16, u16), by: i64) {
+        let step = |v: usize| (v as i64 + by).max(0) as usize;
+        if let Some(f) = &mut app.find {
+            f.top = step(f.top);
+        } else if let Some(u) = &mut app.uses {
+            u.top = step(u.top);
+        } else if self.side.contains(at.into()) {
+            let t = app.tops.entry(app.tab).or_default();
+            *t = step(*t);
+        } else {
+            app.scroll(by);
+        }
+    }
+
+    fn click(&mut self, app: &mut App, at: (u16, u16)) {
+        app.tip = None;
+        let hot = self.hots.iter().rev().find(|h| h.0.contains(at.into())).map(|h| h.1.clone());
+        if app.find.is_some() || app.uses.is_some() {
+            match hot {
+                Some(Hot::Hit(i)) => app.pick_hit(i),
+                Some(Hot::Use(i)) => app.pick_use(i),
+                _ if self.popup.is_some_and(|p| p.contains(at.into())) => {}
+                _ => (app.find, app.uses) = (None, None),
+            }
+            return;
+        }
+        match hot {
+            Some(Hot::Tab(t)) => app.set_tab(t),
+            Some(Hot::Find) => app.start_find(),
+            Some(Hot::Back) => app.go_back(),
+            Some(Hot::Act(a)) => {
+                app.cursor = None;
+                // 고른 뒤에는 목록 순서를 바로 맞춰도 된다
+                app.act(a);
+            }
+            Some(Hot::Bar) => {
+                self.drag = true;
+                self.seek(app, at.1);
+            }
+            _ if self.held => {
+                if let Some((s, l, c)) = self.code_at(app, at) {
+                    app.define(s, l, c, at);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn seek(&mut self, app: &mut App, y: u16) {
+        let Some((_, all)) = app.view.as_ref().map(|v| v.extent()) else { return };
+        let r = self.body;
+        let y = y.saturating_sub(r.y).min(r.height - 1) as u64;
+        // 누른 자리가 막대의 가운데가 되게 한다
+        let at = (all * y / r.height as u64).saturating_sub(r.height as u64 / 2);
+        app.seek(at);
+    }
+
+    fn key(&mut self, app: &mut App, k: KeyEvent) {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        app.tip = None;
+        if ctrl && matches!(k.code, KeyCode::Char('c' | 'ㅊ')) {
+            app.quit = true;
+            return;
+        }
+        if app.find.is_some() {
+            return self.find_key(app, k, ctrl);
+        }
+        if app.uses.is_some() {
+            match k.code {
+                KeyCode::Esc | KeyCode::Char('q' | 'ㅂ') => app.uses = None,
+                KeyCode::Enter => {
+                    if let Some(u) = &app.uses {
+                        app.pick_use(u.pick);
+                    }
+                }
+                KeyCode::Up => self.move_use(app, -1),
+                KeyCode::Down => self.move_use(app, 1),
+                KeyCode::PageUp => self.move_use(app, -10),
+                KeyCode::PageDown => self.move_use(app, 10),
+                _ => {}
+            }
+            return;
+        }
+        let page = self.body.height.saturating_sub(2) as i64;
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        match k.code {
+            KeyCode::Char('p' | 'ㅔ') if ctrl => app.start_find(),
+            KeyCode::Char('d' | 'ㅇ') if ctrl => app.scroll(page / 2),
+            KeyCode::Char('u' | 'ㅕ') if ctrl => app.scroll(-page / 2),
+            KeyCode::Char(_) if ctrl => {}
+            KeyCode::Left if alt => app.go_back(),
+            // 한글을 치는 상태에서도 같은 자리의 키가 듣는다
+            KeyCode::Char('q' | 'ㅂ') => app.quit = true,
+            KeyCode::Char('j' | 'ㅓ') => app.scroll(1),
+            KeyCode::Char('k' | 'ㅏ') => app.scroll(-1),
+            KeyCode::Char(' ') | KeyCode::PageDown => app.scroll(page),
+            KeyCode::PageUp => app.scroll(-page),
+            KeyCode::Home => app.scroll(-(u32::MAX as i64)),
+            KeyCode::End => app.scroll(u32::MAX as i64),
+            KeyCode::Backspace => app.go_back(),
+            KeyCode::Char(c @ '1'..='5') => {
+                if let Some(t) = app.tabs().get(c as usize - '1' as usize) {
+                    app.set_tab(*t);
+                }
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                let t = app.tabs();
+                let i = t.iter().position(|t| *t == app.tab).unwrap_or(0);
+                let n = if k.code == KeyCode::Tab { i + 1 } else { i + t.len() - 1 };
+                app.set_tab(t[n % t.len()]);
+            }
+            KeyCode::Up => self.step(app, -1),
+            KeyCode::Down => self.step(app, 1),
+            KeyCode::Enter => {
+                if let Some(a) = self.picked(app) {
+                    app.act(a);
+                }
+            }
+            KeyCode::Left | KeyCode::Right => self.fold(app, k.code == KeyCode::Right),
+            KeyCode::Esc => app.cursor = None,
+            _ => {}
+        }
+    }
+
+    fn picked(&self, app: &App) -> Option<Act> {
+        self.items.get(app.cursor?)?.act.clone()
+    }
+
+    fn step(&self, app: &mut App, by: i64) {
+        // 처음에는 지금 보고 있는 줄에서 시작한다
+        let start = app.cursor.or_else(|| self.items.iter().position(|i| i.act.as_ref().is_some_and(|a| app.on(a))));
+        let mut i = start.map_or(if by > 0 { -1 } else { self.items.len() as i64 }, |i| i as i64);
+        loop {
+            i += by;
+            match usize::try_from(i).ok().and_then(|i| self.items.get(i)) {
+                None => return,
+                // 제목이 여러 줄이면 한 번에 넘어간다
+                Some(t) if t.act.is_some() && start.is_none_or(|s| self.items[s].act != t.act) => break,
+                Some(_) => {}
+            }
+        }
+        // 여러 줄짜리는 첫 줄에 선다
+        let mut i = i as usize;
+        while i > 0 && self.items[i - 1].act == self.items[i].act {
+            i -= 1;
+        }
+        app.cursor = Some(i);
+        app.reveal = true;
+    }
+
+    /// 오른쪽 화살표는 펼치고 왼쪽 화살표는 접는다
+    fn fold(&self, app: &mut App, open: bool) {
+        let Some(a) = self.picked(app) else { return };
+        let now = match &a {
+            Act::Fold(k) => app.folds.contains(k),
+            Act::Dir(k) => app.dirs.contains(k),
+            Act::Shut(k) => !app.shut.contains(k),
+            Act::Commit(h) => app.commit.as_ref() == Some(h),
+            _ => return,
+        };
+        if now != open {
+            app.act(a);
+        }
+    }
+
+    fn move_use(&self, app: &mut App, by: i64) {
+        app.move_use(by);
+        let n = self.popup.map_or(1, |p| p.height.saturating_sub(4)) as usize;
+        if let Some(u) = &mut app.uses {
+            // 파일의 첫 줄이면 파일 이름도 보이게 한다
+            let head = u.pick - usize::from(matches!(u.rows.get(u.pick.wrapping_sub(1)), Some(UseRow::File(..))));
+            u.top = if head < u.top { head } else { u.top.max((u.pick + 1).saturating_sub(n)) };
+        }
+    }
+
+    fn find_key(&mut self, app: &mut App, k: KeyEvent, ctrl: bool) {
+        let n = self.popup.map_or(1, |p| p.height.saturating_sub(6)).max(1) as usize;
+        let Some(f) = &mut app.find else { return };
+        let go = |f: &mut crate::app::Find, by: i64| {
+            f.pick = (f.pick as i64 + by).clamp(0, f.hits.len().saturating_sub(1) as i64) as usize;
+            f.top = f.top.clamp((f.pick + 1).saturating_sub(n), f.pick);
+        };
+        match k.code {
+            KeyCode::Esc => app.find = None,
+            KeyCode::Enter => {
+                let i = f.pick;
+                app.pick_hit(i);
+            }
+            KeyCode::Up => go(f, -1),
+            KeyCode::Down => go(f, 1),
+            KeyCode::PageUp => go(f, -(n as i64)),
+            KeyCode::PageDown => go(f, n as i64),
+            KeyCode::Char('p' | 'ㅔ') if ctrl => app.find = None,
+            KeyCode::Char('u' | 'ㅕ') if ctrl => {
+                f.query.clear();
+                app.search();
+            }
+            KeyCode::Char(_) if ctrl => {}
+            KeyCode::Backspace => {
+                f.query.pop();
+                app.search();
+            }
+            KeyCode::Char(c) => {
+                f.query.push(c);
+                app.search();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 전체 가운데 어디를 보는지 보여 주는 막대. 다 보이면 그리지 않는다
+fn bar(buf: &mut Buffer, r: Rect, at: u64, all: u64, bg: Color) -> bool {
+    let h = r.height as u64;
+    if all <= h || h == 0 {
+        return false;
+    }
+    let len = (h * h / all).max(1);
+    let top = (at * (h - len)).div_ceil((all - h).max(1)).min(h - len);
+    paint(buf, r, bg);
+    paint(buf, Rect::new(r.x, r.y + top as u16, 1, len as u16), theme::THUMB);
+    true
+}
+
+fn divide(buf: &mut Buffer, x: u16, y: u16) {
+    if buf[(x, y)].symbol() == " " {
+        glyph(buf, x, y, "│", 1, fg(theme::LINE));
+    }
+}
+
+fn name_row(buf: &mut Buffer, a: Rect, y: u16, s: &crate::view::Section) {
+    paint(buf, Rect::new(a.x, y, a.width, 1), theme::HEAD_BG);
+    let Some(c) = &s.change else { return };
+    let n = side::count(c);
+    let w: usize = n.iter().map(|s| width(&s.text)).sum();
+    let edge = a.right() - 2 - (w as u16).min(a.width / 2);
+    let x = put(buf, a.x + 2, y, edge, side::letter(c.kind), side::kind_style(Some(c.kind)));
+    let x = put(buf, x + 2, y, edge, &clip(&c.path, edge.saturating_sub(x + 3) as usize), bold(theme::STRONG));
+    if let Some(o) = &c.old {
+        put(buf, x, y, edge, &format!("  이전 이름 {o}"), fg(theme::SOFT));
+    }
+    let mut x = edge;
+    for s in n {
+        x = put(buf, x, y, a.right(), &s.text, s.style);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Same,
+    Hit,
+    Old,
+    New,
+}
+
+/// 코드 한 줄의 한 조각을 그리고, 그린 글자의 범위를 답한다
+fn code_line(
+    buf: &mut Buffer,
+    r: Rect,
+    w: usize,
+    t: &Text,
+    line: u32,
+    part: u32,
+    look: Look,
+) -> Option<(usize, usize)> {
+    if line == NONE {
+        paint(buf, r, theme::NONE_BG);
+        return None;
+    }
+    let bg = match look {
+        Look::Same => theme::BG,
+        Look::Hit => theme::HIT_BG,
+        Look::Old => theme::DEL_BG,
+        Look::New => theme::ADD_BG,
+    };
+    let l = t.line(line as usize);
+    let cuts = text::wraps(l, w);
+    let part = part as usize;
+    if part > cuts.len() {
+        // 반대쪽이 더 길어 남은 자리
+        paint(buf, r, bg);
+        return None;
+    }
+    paint(buf, r, bg);
+    if part == 0 {
+        let no = (line + 1).to_string();
+        let (color, sign) = match look {
+            Look::Same => (theme::DIM, ""),
+            Look::Hit => (theme::STRONG, ""),
+            Look::Old => (theme::DELETED, "-"),
+            Look::New => (theme::ADDED, "+"),
+        };
+        put(buf, r.x + 5u16.saturating_sub(no.len() as u16), r.y, r.right(), &no, fg(color));
+        put(buf, r.x + 6, r.y, r.right(), sign, fg(color));
+    }
+    let from = if part == 0 { 0 } else { cuts[part - 1] };
+    let to = cuts.get(part).copied().unwrap_or(l.len());
+    let start = t.start(line as usize);
+    let lead = l.len() - l.trim_start_matches([' ', '\t']).len();
+    let mut x = r.x + GUTTER;
+    let mut col = 0;
+    for c in cells(l) {
+        if c.at >= to {
+            break;
+        }
+        let w = c.width as u16;
+        if c.at >= from {
+            glyph(buf, x, r.y, c.text, w, theme::tok(t.tok(start + c.at)));
+            // 들여쓰기 안내선
+            if part == 0 && c.at < lead && lead < l.len() && col % 4 == 0 {
+                glyph(buf, x, r.y, "│", 1, fg(theme::GUIDE));
+            }
+            x += w;
+        }
+        col += c.width;
+    }
+    Some((from, to))
+}
+
+/// 표준 라이브러리 경로에서 `python3.11/` 뒤의 위치
+fn std_root(s: &str) -> Option<usize> {
+    let i = s.rfind("/python3").or_else(|| s.rfind("/Lib/"))?;
+    Some(i + 1 + s[i + 1..].find('/')? + 1)
+}

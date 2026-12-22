@@ -10,7 +10,9 @@ pub type Res<T> = Result<T, String>;
 /// git에 넘길 명령. 저장소의 잠금 파일을 만들지 않게 해 에이전트의 작업을 방해하지 않는다.
 pub fn command(dir: &Path) -> Command {
     let mut c = Command::new("git");
-    c.current_dir(dir)
+    // fsmonitor가 켜져 있으면 상태를 볼 때마다 워크트리마다 감시 프로그램이 새로 뜬다
+    c.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"])
+        .current_dir(dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -225,6 +227,7 @@ pub fn status(dir: &Path) -> Res<Vec<Change>> {
         }
         true
     });
+    list.sort_by(|a, b| order(&a.path, &b.path));
     Ok(list)
 }
 
@@ -666,6 +669,32 @@ pub fn ahead(dir: &Path, base: &[String], hash: &str) -> Option<(u32, u32)> {
             Some((y.parse().ok()?, x.parse().ok()?))
         })
         .min_by_key(|(a, b): &(u32, u32)| a + b)
+}
+
+/// 여러 브랜치의 앞서고 뒤처진 커밋 수를 한 번에 센다
+pub fn ahead_all(dir: &Path, base: &[String], hashes: &[String]) -> HashMap<String, (u32, u32)> {
+    let mut out: HashMap<String, (u32, u32)> = HashMap::new();
+    let mut put = |h: &str, v: (u32, u32)| {
+        let o = out.entry(h.into()).or_insert(v);
+        if v.0 + v.1 < o.0 + o.1 {
+            *o = v;
+        }
+    };
+    for b in base {
+        let f = format!("--format=%(objectname) %(ahead-behind:{b})");
+        // 2.41보다 오래된 git은 하나씩 센다
+        let Ok(l) = line(dir, &["for-each-ref", &f, "refs/heads", "refs/remotes"]) else {
+            return hashes.iter().filter_map(|h| Some((h.clone(), ahead(dir, base, h)?))).collect();
+        };
+        for l in l.lines() {
+            let mut f = l.split(' ');
+            if let (Some(h), Some(Ok(a)), Some(Ok(d))) = (f.next(), f.next().map(str::parse), f.next().map(str::parse))
+            {
+                put(h, (a, d));
+            }
+        }
+    }
+    out
 }
 
 /// 기준 브랜치에서 갈라진 커밋

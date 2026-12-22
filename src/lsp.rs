@@ -3,7 +3,7 @@
 use crate::git::Res;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -146,10 +146,10 @@ impl Lsp {
         Ok(places(&r))
     }
 
-    /// 정의를 뺀 사용하는 곳. 파일과 줄 순서
+    /// 물은 자리를 뺀 사용하는 곳. 파일과 줄 순서
     pub fn uses(&mut self, path: &Path, line: u32, col: u32) -> Res<Vec<Place>> {
         let mut p = at(path, line, col);
-        p["context"] = json!({ "includeDeclaration": false });
+        p["context"] = json!({ "includeDeclaration": true });
         let mut l = places(&self.ask("textDocument/references", p)?);
         l.sort();
         l.dedup();

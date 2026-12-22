@@ -1,0 +1,185 @@
+//! 파일 내용을 읽는다. 지난 내용은 `git cat-file` 하나를 켜 두고 받아 온다.
+
+use crate::diff::Doc;
+use crate::git::{self, Change, Res, Side};
+use crate::syntax;
+use crate::text::Text;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// 이보다 큰 파일은 열지 않는다
+const MAX: u64 = 32 << 20;
+
+struct Cat {
+    child: Child,
+    to: ChildStdin,
+    from: BufReader<ChildStdout>,
+}
+
+impl Drop for Cat {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Cat {
+    fn start(dir: &Path) -> Option<Self> {
+        let mut child = git::command(dir)
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let (to, from) = (child.stdin.take()?, BufReader::new(child.stdout.take()?));
+        Some(Self { child, to, from })
+    }
+
+    /// 없는 내용이면 안쪽이 None이다
+    fn get(&mut self, name: &str) -> std::io::Result<Option<Vec<u8>>> {
+        writeln!(self.to, "{name}")?;
+        self.to.flush()?;
+        let mut head = String::new();
+        if self.from.read_line(&mut head)? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        let head = head.trim_end();
+        if head.ends_with(" missing") || head.ends_with(" ambiguous") {
+            return Ok(None);
+        }
+        let len = head.rsplit(' ').next().and_then(|n| n.parse().ok()).ok_or(std::io::ErrorKind::InvalidData)?;
+        let mut b = vec![0; len];
+        self.from.read_exact(&mut b)?;
+        self.from.read_exact(&mut [0])?;
+        Ok(Some(b))
+    }
+}
+
+/// 저장소 하나의 지난 내용
+pub struct Store {
+    dir: PathBuf,
+    cat: Mutex<Option<Cat>>,
+}
+
+impl Store {
+    pub fn new(dir: &Path) -> Arc<Self> {
+        Arc::new(Self { dir: dir.into(), cat: Mutex::default() })
+    }
+
+    /// `name`은 내용의 해시나 `커밋:경로`
+    pub fn get(&self, name: &str) -> Res<Vec<u8>> {
+        if name.contains('\n') {
+            return Err("이름에 줄바꿈이 있는 파일은 열지 못합니다".into());
+        }
+        let mut c = self.cat.lock().unwrap_or_else(PoisonError::into_inner);
+        // git이 중간에 끝났을 수 있어 한 번은 새로 켠다
+        for _ in 0..2 {
+            if c.is_none() {
+                *c = Cat::start(&self.dir);
+            }
+            match c.as_mut().map(|c| c.get(name)) {
+                Some(Ok(b)) => return b.ok_or_else(|| "저장소에 이 내용이 없습니다".into()),
+                _ => *c = None,
+            }
+        }
+        Err("git에서 내용을 읽지 못했습니다".into())
+    }
+
+    fn side(&self, dir: &Path, path: &str, s: &Side) -> Res<Vec<u8>> {
+        match s {
+            Side::None => Ok(vec![]),
+            Side::Blob(h) => self.get(h),
+            Side::Disk { .. } => disk(&dir.join(path)),
+            Side::Submodule(h) => Ok(format!("서브모듈 커밋 {h}\n").into_bytes()),
+        }
+    }
+
+    /// 이전과 나란히 볼 코드. 보여 줄 것이 없으면 그 이유
+    pub fn diff(&self, dir: &Path, c: &Change) -> Res<Doc> {
+        let old = c.old.as_ref().unwrap_or(&c.path);
+        let (a, b) = (self.side(dir, old, &c.a)?, self.side(dir, &c.path, &c.b)?);
+        if git::binary(&a) || git::binary(&b) {
+            return Err(format!(
+                "글자 파일이 아니라서 내용을 보여 주지 않습니다. 크기 {} → {}",
+                size(a.len()),
+                size(b.len())
+            ));
+        }
+        if a == b {
+            return Err(if a.is_empty() {
+                "빈 파일입니다.".into()
+            } else if c.old.is_some() {
+                "이름만 바뀌고 내용은 같습니다.".into()
+            } else {
+                "내용은 같고 실행 권한만 바뀌었습니다.".into()
+            });
+        }
+        let d = Doc::diff(text(old, a), text(&c.path, b));
+        if d.rows.is_empty() { Err("줄 끝의 줄바꿈 글자만 바뀌었습니다.".into()) } else { Ok(d) }
+    }
+
+    /// 파일 전체
+    pub fn file(&self, dir: &Path, path: &str, rev: Option<&str>) -> Res<Doc> {
+        let b = match rev {
+            Some(r) => self.get(&format!("{r}:{path}"))?,
+            None => disk(&dir.join(path))?,
+        };
+        whole(path, b)
+    }
+}
+
+/// 저장소 밖의 파일
+pub fn outside(path: &Path) -> Res<Doc> {
+    whole(&path.to_string_lossy(), disk(path)?)
+}
+
+fn whole(path: &str, b: Vec<u8>) -> Res<Doc> {
+    if git::binary(&b) {
+        return Err(format!("글자 파일이 아니라서 내용을 보여 주지 않습니다. 크기 {}", size(b.len())));
+    }
+    if b.is_empty() {
+        return Err("빈 파일입니다.".into());
+    }
+    Ok(Doc::file(text(path, b)))
+}
+
+fn disk(p: &Path) -> Res<Vec<u8>> {
+    let fail = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => "파일이 지워졌습니다.".to_string(),
+        std::io::ErrorKind::PermissionDenied => "파일을 읽을 권한이 없습니다.".to_string(),
+        _ => format!("파일을 읽지 못했습니다: {e}"),
+    };
+    let m = p.symlink_metadata().map_err(fail)?;
+    if m.is_symlink() {
+        let to = std::fs::read_link(p).map_err(fail)?;
+        return Ok(to.to_string_lossy().into_owned().into_bytes());
+    }
+    if m.is_dir() {
+        return Err("폴더입니다.".into());
+    }
+    if m.len() > MAX {
+        return Err(format!("너무 큰 파일입니다. 크기 {}", size(m.len() as usize)));
+    }
+    std::fs::read(p).map_err(fail)
+}
+
+fn text(path: &str, b: Vec<u8>) -> Arc<Text> {
+    let s = String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    // 파일 맨 앞의 BOM은 글자가 아니다
+    let s = match s.strip_prefix('\u{feff}') {
+        Some(r) => r.to_string(),
+        None => s,
+    };
+    Arc::new(syntax::highlight(path, s))
+}
+
+pub fn size(n: usize) -> String {
+    match n {
+        0..1024 => format!("{n}바이트"),
+        1024..1_048_576 => format!("{:.1}KB", n as f64 / 1024.0),
+        _ => format!("{:.1}MB", n as f64 / 1_048_576.0),
+    }
+}
