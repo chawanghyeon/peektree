@@ -105,7 +105,7 @@ impl Ui {
         self.list(app, buf);
         self.title(app, buf);
         self.code(app, buf);
-        self.foot(app, buf);
+        self.foot(buf);
         self.uses(app, buf);
         let cursor = self.find(app, buf);
         self.tip(app, buf);
@@ -509,7 +509,7 @@ impl Ui {
         }
     }
 
-    fn foot(&mut self, app: &App, buf: &mut Buffer) {
+    fn foot(&self, buf: &mut Buffer) {
         let a = buf.area;
         let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
         paint(buf, r, theme::SIDE);
@@ -518,7 +518,6 @@ impl Ui {
             "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기 · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
         );
         put(buf, r.x + 2, r.y, r.right() - 1, &clip(&t, r.width as usize - 4), fg(theme::SOFT));
-        let _ = app;
     }
 
     fn tip(&mut self, app: &App, buf: &mut Buffer) {
@@ -578,7 +577,7 @@ impl Ui {
         let Some(u) = &mut app.uses else { return };
         let a = buf.area;
         let w = 110.min(a.width - 2);
-        let h = (u.rows.len() as u16 + 4).min((a.height * 3 / 5).max(8)).min(a.height - 2);
+        let h = (u.rows.len().min(1000) as u16 + 4).min((a.height * 3 / 5).max(8)).min(a.height - 2);
         let x = u.at.0.saturating_sub(4).clamp(a.x + 1, a.right() - 1 - w);
         // 누른 줄 아래에, 자리가 없으면 위에 둔다
         let y = if u.at.1 + 1 + h < a.bottom() { u.at.1 + 1 } else { u.at.1.saturating_sub(h) };
