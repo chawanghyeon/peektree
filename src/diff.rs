@@ -76,7 +76,6 @@ impl Doc {
         let i = self.rows.iter().position(|r| match (*r, at) {
             (Row::Line(b) | Row::Same(_, b) | Row::Changed(_, b), Line::New(n)) => b != NONE && b >= n,
             (Row::Same(a, _) | Row::Changed(a, _), Line::Old(n)) => a != NONE && a >= n,
-            (Row::Line(b), Line::Old(n)) => b >= n,
             _ => false,
         });
         i.unwrap_or(self.rows.len().saturating_sub(1))
@@ -189,5 +188,15 @@ mod tests {
         assert_eq!(d.find(Line::New(19)), 4);
         assert_eq!(d.find(Line::New(2)), 1);
         assert_eq!(d.line(0), Some(Line::New(16)));
+    }
+
+    #[test]
+    fn removed_lines_are_found_by_their_old_number() {
+        let d = Doc::diff(t(&lines(1..=20)), t(&lines(1..=20).replace("\n8\n9\n", "\n")));
+        let row = d.rows.iter().position(|r| *r == Row::Changed(7, NONE)).unwrap();
+        assert_eq!(d.line(row), Some(Line::Old(7)));
+        assert_eq!(d.find(Line::Old(7)), row);
+        assert_eq!(d.find(Line::Old(8)), row + 1);
+        assert_eq!(d.find(Line::Old(5)), row - 2);
     }
 }

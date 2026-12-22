@@ -53,9 +53,7 @@ impl Lsp {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("ty를 실행하지 못했습니다: {e}"))?;
-        let (Some(i), Some(o)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err("ty와 연결하지 못했습니다".into());
-        };
+        let (i, o) = child.stdin.take().zip(child.stdout.take()).ok_or("ty와 연결하지 못했습니다")?;
         let mut conf = json!({ "diagnosticMode": "off" });
         if let Some(p) = python {
             conf["configuration"] = json!({ "environment": { "python": p } });
@@ -101,14 +99,9 @@ impl Lsp {
         let (tx, rx): (_, Receiver<Value>) = channel();
         lock(&self.waiting).insert(self.next, tx);
         write(&self.to, &json!({ "jsonrpc": "2.0", "id": self.next, "method": method, "params": params }))?;
-        let mut m = rx.recv_timeout(WAIT).map_err(|_| {
-            lock(&self.waiting).remove(&self.next);
-            "ty가 답하지 않았습니다. 다시 눌러 주세요".to_string()
-        })?;
-        match m["error"]["message"].as_str() {
-            Some(e) => Err(format!("ty: {e}")),
-            None => Ok(m["result"].take()),
-        }
+        let m = rx.recv_timeout(WAIT);
+        lock(&self.waiting).remove(&self.next);
+        result(m.map_err(|_| "ty가 답하지 않았습니다. 다시 눌러 주세요")?)
     }
 
     /// 화면에 보이는 글자를 ty도 보게 한다
@@ -155,6 +148,13 @@ impl Lsp {
         l.dedup();
         l.retain(|p| !(p.path == path && p.line == line && (p.col..=p.end).contains(&col)));
         Ok(l)
+    }
+}
+
+fn result(mut m: Value) -> Res<Value> {
+    match m["error"]["message"].as_str() {
+        Some(e) => Err(format!("ty: {e}")),
+        None => Ok(m["result"].take()),
     }
 }
 
@@ -307,5 +307,50 @@ mod tests {
         assert_eq!(uri(Path::new("C:\\a\\b.py")), "file:///C:/a/b.py");
         assert_eq!(path("file:///C%3A/a/b.py"), Some(PathBuf::from("C:/a/b.py")));
         assert_eq!(path("untitled:1"), None);
+    }
+
+    #[test]
+    fn answers_and_errors_are_told_apart() {
+        assert_eq!(result(json!({ "result": 3 })), Ok(json!(3)));
+        assert_eq!(result(json!({ "error": { "message": "멈춤" } })), Err("ty: 멈춤".into()));
+    }
+
+    #[test]
+    fn places_come_in_every_shape() {
+        let r = |a, b, c| json!({ "start": { "line": a, "character": b }, "end": { "line": a, "character": c } });
+        let want = Place { path: "/a.py".into(), line: 1, col: 2, end: 5 };
+        assert_eq!(places(&json!({ "uri": "file:///a.py", "range": r(1, 2, 5) })), std::slice::from_ref(&want));
+        let link =
+            json!([{ "targetUri": "file:///a.py", "targetRange": r(0, 0, 9), "targetSelectionRange": r(1, 2, 5) }]);
+        assert_eq!(places(&link), [want]);
+        assert_eq!(places(&Value::Null), []);
+    }
+
+    #[test]
+    fn a_program_that_is_not_ty_is_told() {
+        let d = tempfile::tempdir().unwrap();
+        let e = |ty: &str| Lsp::start(Path::new(ty), d.path(), None).err().unwrap();
+        assert!(e("/no/such/ty").starts_with("ty를 실행하지 못했습니다"));
+        // git에는 server라는 명령이 없어 바로 끝난다
+        let e = e("git");
+        assert!(e == "ty가 답하지 않았습니다. 다시 눌러 주세요" || e == "ty가 멈췄습니다. 다시 눌러 주세요", "{e}");
+    }
+
+    #[test]
+    fn listening_ends_when_the_answer_is_cut_off() {
+        let mut child =
+            Command::new("git").arg("--version").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let to = Mutex::new(child.stdin.take().unwrap());
+        let waiting = Waiting::default();
+        let (tx, rx) = channel();
+        lock(&waiting).insert(1, tx);
+        let m = r#"{"id":1,"result":7}"#;
+        let s = format!(
+            "Content-Length: 3\r\n\r\nabcContent-Length: {}\r\nX: y\r\n\r\n{m}Content-Length: 50\r\n\r\n{{",
+            m.len()
+        );
+        listen(s.as_bytes(), &to, &waiting, &Value::Null);
+        assert_eq!(rx.recv().unwrap()["result"], 7);
+        child.wait().unwrap();
     }
 }

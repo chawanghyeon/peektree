@@ -8,7 +8,7 @@ use crate::store::{self, Store};
 use crate::syntax;
 use crate::text::{self, Text};
 use crate::view::{Anchor, Load as Want, Mode, Shape, Slot, View};
-use crate::watch::{Dirty, Watch};
+use crate::watch::{Dirty, How, Watch};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Then = Box<dyn FnOnce(&mut App) + Send>;
+type FindTy = fn(&Path, &Path) -> Option<PathBuf>;
 
 pub enum Msg {
     Input(crossterm::event::Event),
@@ -142,13 +143,12 @@ pub struct Tip {
     pub text: String,
     /// 누른 자리. 없으면 맨 아래
     pub at: Option<(u16, u16)>,
-    until: Instant,
+    pub until: Instant,
 }
 
 /// 왼쪽 목록에서 한 줄을 누르면 하는 일
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    None,
     /// Git 트리의 항목이나 접힌 커밋을 펼치고 접는다
     Fold(String),
     Open(Id),
@@ -242,6 +242,8 @@ pub struct App {
     pub quit: bool,
     seq: u64,
     pub now: fn() -> i64,
+    /// ty를 찾는 방법
+    pub find_ty: FindTy,
 }
 
 fn clock() -> i64 {
@@ -254,7 +256,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl App {
     /// `at`이 들어 있는 저장소를 연다
-    pub fn open(at: &Path, tx: Sender<Msg>, watch: bool) -> Res<Self> {
+    /// `how`는 변경을 알아채는 방법을 정한다. 없으면 저절로 다시 읽지 않는다
+    pub fn open(at: &Path, tx: Sender<Msg>, how: Option<fn(&Path) -> How>) -> Res<Self> {
         let at = git::canon(at);
         let repo = git::open(&at)?;
         let store = Store::new(&repo.dir);
@@ -267,10 +270,10 @@ impl App {
             .or_else(|| trees.iter().find(|w| !w.bare))
             .ok_or("이 저장소에는 볼 수 있는 폴더가 없습니다")?;
         let id = Id::Tree(first.path.clone());
-        let watch = watch.then(|| {
+        let watch = how.map(|how| {
             let tx = tx.clone();
             // 앱이 끝난 뒤의 알림은 버린다
-            Watch::new(&repo.common, move |d| drop(tx.send(Msg::Dirty(d))))
+            Watch::new(&repo.common, how(&repo.common), move |d| drop(tx.send(Msg::Dirty(d))))
         });
         let cur = Target::new(id.clone(), first.name.clone(), first.path.clone(), None, first.head.clone(), &store);
         let mut app = App {
@@ -279,7 +282,7 @@ impl App {
             store,
             repo,
             tx,
-            pool: Pool::new(),
+            pool: Pool::default(),
             pending: 0,
             wakes: HashMap::new(),
             trees: vec![],
@@ -314,6 +317,7 @@ impl App {
             quit: false,
             seq: 0,
             now: clock,
+            find_ty: lsp::find_ty,
         };
         app.set_trees(trees);
         app.load_refs();
@@ -486,12 +490,11 @@ impl App {
             self.wake(Dirty::Tree(p), Duration::ZERO);
         }
         if !same && let Some(w) = self.watch.clone() {
-            let linux = cfg!(target_os = "linux");
             self.job(
                 false,
                 move || {
                     lock(&w).roots(&paths);
-                    if linux {
+                    if lock(&w).by_folder() {
                         for p in &paths {
                             let l = git::files(p, None).unwrap_or_default();
                             lock(&w).files(p, l.iter().map(String::as_str));
@@ -499,13 +502,7 @@ impl App {
                     }
                     lock(&w).poll
                 },
-                |app, poll| {
-                    if poll && !app.poll {
-                        app.poll = true;
-                        app.say("이 폴더에서는 변경 알림을 받지 못해 몇 초마다 다시 읽습니다");
-                        app.wake(Dirty::Repo, Duration::from_secs(5));
-                    }
-                },
+                |app, poll| app.watched(poll),
             );
         }
         if let Id::Tree(p) = &self.cur.id {
@@ -528,9 +525,18 @@ impl App {
         self.stale = true;
     }
 
+    /// 살피기 시작한 결과. 알림을 받지 못하면 시간마다 다시 읽는다
+    pub fn watched(&mut self, poll: bool) {
+        if poll && !self.poll {
+            self.poll = true;
+            self.say("이 폴더에서는 변경 알림을 받지 못해 몇 초마다 다시 읽습니다");
+            self.wake(Dirty::Repo, Duration::from_secs(5));
+        }
+    }
+
     /// 리눅스에서 파일이 들어 있는 폴더를 살핀다
     fn watch_files(&mut self, dir: PathBuf, files: Vec<String>) {
-        let Some(w) = self.watch.clone().filter(|_| cfg!(target_os = "linux")) else { return };
+        let Some(w) = self.watch.clone().filter(|w| lock(w).by_folder()) else { return };
         self.job(
             false,
             move || lock(&w).files(&dir, files.iter().map(String::as_str)).then_some(dir),
@@ -1191,7 +1197,6 @@ impl App {
         };
         self.stale = true;
         match a {
-            Act::None => {}
             Act::Fold(k) => {
                 let graph = k == "g";
                 flip(&mut self.folds, k);
@@ -1382,12 +1387,12 @@ impl App {
 
     /// 처음 누를 때 기다리지 않게 ty를 미리 켜 둔다
     fn warm(&mut self) {
-        let (slot, root, main) = (self.lsp.clone(), self.cur.dir.clone(), self.repo.dir.clone());
+        let (slot, find, root, main) = (self.lsp.clone(), self.find_ty, self.cur.dir.clone(), self.repo.dir.clone());
         if slot.try_lock().is_ok_and(|l| l.as_ref().is_some_and(|l| l.root == root)) {
             return;
         }
         // 켜지 못한 이유는 이름을 눌렀을 때 알려 준다
-        self.job(false, move || drop(with_ty(&slot, &root, &main, |_| Ok(()))), |_, ()| {});
+        self.job(false, move || drop(with_ty(&slot, find, &root, &main, |_| Ok(()))), |_, ()| {});
     }
 
     /// 누르면 이동할 수 있는 이름. 지운 줄, 지난 커밋, 브랜치의 코드에는 없다
@@ -1416,10 +1421,11 @@ impl App {
             Mode::Outside(p) => p.clone(),
             _ => self.cur.dir.join(&v.sections[section].path),
         };
-        let (id, slot, root, main) = (v.id, self.lsp.clone(), self.cur.dir.clone(), self.repo.dir.clone());
+        let (id, slot, find) = (v.id, self.lsp.clone(), self.find_ty);
+        let (root, main) = (self.cur.dir.clone(), self.repo.dir.clone());
         self.job(
             true,
-            move || with_ty(&slot, &root, &main, |l| ask(l, &path, &doc.b, line, r.start as u32)),
+            move || with_ty(&slot, find, &root, &main, |l| ask(l, &path, &doc.b, line, r.start as u32)),
             move |app, r| {
                 if app.view.as_ref().is_none_or(|v| v.id != id) {
                     return;
@@ -1569,7 +1575,6 @@ impl App {
             (Act::Change(p), Some(Mode::Diff(q))) => p == q,
             (Act::InAll(p), Some(Mode::All)) => self.path().as_ref() == Some(p),
             (Act::InCommit(h, p), Some(Mode::Commit(g, q))) => h == g && p == q,
-            (Act::Base(b), _) => self.against.as_ref() == Some(b),
             _ => false,
         }
     }
@@ -1582,9 +1587,8 @@ impl App {
             match rx.recv_timeout(Duration::from_millis(if busy { 20 } else { 1 })) {
                 Ok(Msg::Done(f)) => f(self),
                 Ok(Msg::Dirty(d)) => self.dirty(d),
-                Ok(Msg::Input(_)) => {}
-                Err(_) if busy => {}
-                Err(_) => return,
+                Err(_) if !busy => return,
+                _ => {}
             }
         }
     }
@@ -1626,18 +1630,23 @@ fn tips_of(r: &Refs, base: Option<&str>) -> Vec<String> {
     base.map(|b| r.tips(b)).unwrap_or_default()
 }
 
-fn with_ty<T>(slot: &Mutex<Option<Lsp>>, root: &Path, main: &Path, f: impl FnOnce(&mut Lsp) -> Res<T>) -> Res<T> {
+fn with_ty<T>(
+    slot: &Mutex<Option<Lsp>>,
+    find: FindTy,
+    root: &Path,
+    main: &Path,
+    f: impl FnOnce(&mut Lsp) -> Res<T>,
+) -> Res<T> {
     let mut l = lock(slot);
-    if l.as_mut().is_none_or(|l| l.root != root || !l.alive()) {
-        *l = None;
-        let ty = lsp::find_ty(root, main)
-            .ok_or("ty를 찾지 못했습니다. `uv tool install ty`로 설치하면 정의로 이동할 수 있습니다")?;
-        *l = Some(Lsp::start(&ty, root, lsp::python(root, main).as_deref())?);
-    }
-    match l.as_mut() {
-        Some(l) => f(l),
-        None => Err("ty를 켜지 못했습니다".into()),
-    }
+    let ready = match l.take().and_then(|mut l| (l.root == root && l.alive()).then_some(l)) {
+        Some(l) => l,
+        None => {
+            let ty = find(root, main)
+                .ok_or("ty를 찾지 못했습니다. `uv tool install ty`로 설치하면 정의로 이동할 수 있습니다")?;
+            Lsp::start(&ty, root, lsp::python(root, main).as_deref())?
+        }
+    };
+    f(l.insert(ready))
 }
 
 fn ask(l: &mut Lsp, path: &Path, src: &Text, line: u32, col: u32) -> Res<Found> {

@@ -378,9 +378,6 @@ impl View {
     }
 
     pub fn resize(&mut self, shape: Shape) {
-        if shape == self.shape {
-            return;
-        }
         let a = self.anchor();
         self.shape = shape;
         for s in &mut self.sections {
@@ -488,10 +485,6 @@ impl View {
             Some((i, self.piece(i, y - 1)))
         })
     }
-
-    pub fn loading(&self) -> bool {
-        self.sections.iter().any(|s| s.loading.is_some())
-    }
 }
 
 #[cfg(test)]
@@ -595,5 +588,72 @@ mod tests {
         v.wanted();
         v.loaded("a", (Side::None, Side::None), Ok(file(100)));
         assert_eq!(v.top, (0, 40));
+    }
+
+    #[test]
+    fn dragging_the_bar_goes_anywhere() {
+        let mut v = view(&[5, 50, 50]);
+        v.seek(3);
+        assert_eq!(v.top, (0, 3));
+        v.seek(20);
+        assert_eq!((v.top, v.extent().0), ((1, 13), 20));
+        v.seek(100_000);
+        assert_eq!(v.top, (2, 42));
+    }
+
+    #[test]
+    fn going_back_to_the_space_between_files() {
+        let v = view(&[5, 50, 50]);
+        let side = |i: usize| (Side::None, Side::Blob(i.to_string()));
+        let a = Anchor { path: "f2".into(), line: None, part: -1 };
+        let mut w = View::new(2, Mode::All, v.shape).at(Some(a));
+        w.set((0..3).map(|i| (format!("f{i}"), None, side(i))).collect());
+        for l in w.wanted() {
+            w.loaded(&l.path, l.want, Ok(file([5, 50, 50][l.index])));
+        }
+        assert_eq!(w.top.0, 1);
+        assert_eq!(w.piece(1, w.top.1), Piece::Blank);
+    }
+
+    #[test]
+    fn a_file_read_while_scrolling_up_keeps_its_end_on_screen() {
+        let mut v = View::new(1, Mode::All, Shape { width: 80, height: 10 });
+        v.set((0..20).map(|i| (format!("f{i}"), None, (Side::None, Side::Blob(i.to_string())))).collect());
+        v.go("f10");
+        v.scroll(-1);
+        assert_eq!(v.top.0, 9);
+        for l in v.wanted() {
+            v.loaded(&l.path, l.want, Ok(file(40)));
+        }
+        assert_eq!(v.top, (9, v.height(9) - 1));
+    }
+
+    #[test]
+    fn a_file_name_at_the_top_stays_after_a_resize() {
+        let mut v = view(&[5, 50, 50]);
+        v.go("f1");
+        v.resize(Shape { width: 60, height: 12 });
+        assert_eq!(v.top, (1, 0));
+        // 높이만 바뀌면 줄을 다시 나누지 않는다
+        v.resize(Shape { width: 60, height: 15 });
+        assert_eq!((v.top, v.height(1)), ((1, 0), 52));
+    }
+
+    #[test]
+    fn a_removed_line_at_the_top_stays_after_an_edit() {
+        let t = |s: String| Arc::new(Text::new(s));
+        let n = |r: std::ops::Range<usize>| r.map(|i| format!("{i}\n")).collect::<String>();
+        let old = t(n(0..60));
+        let mut v = View::new(1, Mode::Diff("a".into()), Shape { width: 200, height: 10 });
+        let key = |n: u64| (Side::Blob("x".into()), Side::Disk { time: n, len: 0 });
+        v.set(vec![("a".into(), None, key(1))]);
+        v.wanted();
+        v.loaded("a", key(1), Ok(Doc::diff(old.clone(), t(n(0..10)))));
+        v.scroll(12);
+        let at = v.anchor().unwrap();
+        assert!(matches!(at.line, Some(Line::Old(_))));
+        v.set(vec![("a".into(), None, key(2))]);
+        v.loaded("a", key(2), Ok(Doc::diff(old, t(format!("new\nnew\n{}", n(0..10))))));
+        assert_eq!(v.anchor(), Some(at));
     }
 }

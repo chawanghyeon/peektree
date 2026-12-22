@@ -549,11 +549,9 @@ impl Ui {
     /// 떠 있는 창의 바탕과 테두리. 안쪽 자리를 답한다
     fn window(&mut self, buf: &mut Buffer, r: Rect) -> Rect {
         for c in &mut buf.content {
-            let dim = |c: Color| match c {
-                Color::Rgb(r, g, b) => {
-                    Color::Rgb((r as u16 * 3 / 5) as u8, (g as u16 * 3 / 5) as u8, (b as u16 * 3 / 5) as u8)
-                }
-                c => c,
+            let dim = |c: Color| {
+                let Color::Rgb(r, g, b) = c else { return c };
+                Color::Rgb((r as u16 * 3 / 5) as u8, (g as u16 * 3 / 5) as u8, (b as u16 * 3 / 5) as u8)
             };
             (c.fg, c.bg) = (dim(c.fg), dim(c.bg));
         }

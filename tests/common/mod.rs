@@ -5,12 +5,16 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use peektree::app::{App, Msg};
 use peektree::ui::Ui;
+use peektree::watch::How;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+pub const NONE: KeyModifiers = KeyModifiers::NONE;
 
 pub struct Repo {
     _dir: tempfile::TempDir,
@@ -86,11 +90,16 @@ impl Screen {
     }
 
     pub fn sized(at: &Path, w: u16, h: u16, watch: bool) -> Self {
-        let (tx, rx) = channel();
-        let app = App::open(at, tx, watch).unwrap();
-        let mut s = Self { app, ui: Ui::default(), rx, buf: Buffer::empty(Rect::new(0, 0, w, h)) };
+        let mut s = Self::raw(at, w, h, watch.then_some(peektree::watch::how));
         s.settle();
         s
+    }
+
+    /// 아직 아무것도 읽지 않은 화면
+    pub fn raw(at: &Path, w: u16, h: u16, how: Option<fn(&Path) -> How>) -> Self {
+        let (tx, rx) = channel();
+        let app = App::open(at, tx, how).unwrap();
+        Self { app, ui: Ui::default(), rx, buf: Buffer::empty(Rect::new(0, 0, w, h)) }
     }
 
     pub fn draw(&mut self) {
@@ -167,7 +176,7 @@ impl Screen {
         None
     }
 
-    fn mouse(&mut self, kind: MouseEventKind, at: (u16, u16), m: KeyModifiers) {
+    pub fn mouse(&mut self, kind: MouseEventKind, at: (u16, u16), m: KeyModifiers) {
         let e = MouseEvent { kind, column: at.0, row: at.1, modifiers: m };
         self.ui.event(&mut self.app, Event::Mouse(e));
     }
@@ -217,6 +226,35 @@ impl Screen {
         for c in s.chars() {
             self.key(KeyCode::Char(c), KeyModifiers::NONE);
         }
+    }
+
+    /// 화면 어디에 있든 글자가 놓인 칸
+    #[track_caller]
+    pub fn spot(&self, t: &str) -> (u16, u16) {
+        let l = self.lines();
+        let y = l.iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("화면에 “{t}”가 없음\n{}", self.text()));
+        (peektree::text::width(&l[y][..l[y].find(t).unwrap()]) as u16, y as u16)
+    }
+
+    pub fn left_click(&mut self, at: (u16, u16)) {
+        self.mouse(MouseEventKind::Down(MouseButton::Left), at, KeyModifiers::NONE);
+        self.settle();
+    }
+
+    /// 코드 칸 맨 위에 보이는 줄의 번호
+    #[track_caller]
+    pub fn first(&self) -> usize {
+        let c = self.code();
+        c[3].split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{}", self.text()))
+    }
+
+    /// 방향키로 고른 줄
+    #[track_caller]
+    pub fn picked(&self) -> String {
+        let top = self.app.tops.get(&self.app.tab).copied().unwrap_or(0);
+        let l = self.lines()[4 + self.app.cursor.expect("고른 줄이 없음") - top].clone();
+        assert!(l.starts_with('❯'), "{l}\n{}", self.text());
+        l
     }
 
     #[track_caller]
@@ -274,4 +312,39 @@ impl Screen {
         }
         o + "</pre>"
     }
+}
+
+#[track_caller]
+pub fn row(s: &Screen, t: &str) -> String {
+    s.lines().into_iter().find(|l| l.contains(t)).unwrap_or_else(|| panic!("“{t}” 줄이 없음\n{}", s.text()))
+}
+
+#[track_caller]
+pub fn index(s: &Screen, t: &str) -> usize {
+    s.lines().iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("“{t}” 줄이 없음\n{}", s.text()))
+}
+
+#[track_caller]
+pub fn need_ty() {
+    let ty = peektree::lsp::find_ty(Path::new("/x"), Path::new("/x"));
+    assert!(ty.is_some(), "이 시험에는 ty가 필요합니다: uv tool install ty");
+}
+
+#[track_caller]
+pub fn long(n: usize) -> String {
+    (1..=n).map(|i| format!("v{i} = {i}\n")).collect()
+}
+
+/// 화면이 바뀔 때까지 기다린다
+#[track_caller]
+pub fn until(s: &mut Screen, what: &str, ok: impl Fn(&Screen) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        s.settle();
+        if ok(s) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("10초 안에 바뀌지 않음: {what}\n{}", s.text());
 }

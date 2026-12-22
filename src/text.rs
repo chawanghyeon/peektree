@@ -249,4 +249,18 @@ mod tests {
         assert_eq!(t.word(0, 2), None);
         assert_eq!(t.word(0, 14), None);
     }
+
+    #[test]
+    fn particles_follow_the_last_sound() {
+        for (w, want) in [("이름", "을"), ("나무", "를"), ("total", "을"), ("place", "를"), ("v1", "을"), ("", "를")]
+        {
+            assert_eq!(josa(w, "을", "를"), want, "{w}");
+        }
+    }
+
+    #[test]
+    fn an_empty_text_has_no_line() {
+        assert!(Text::default().is_empty() && !Text::new("a".into()).is_empty());
+        assert_eq!(Text::default().line(3), "");
+    }
 }

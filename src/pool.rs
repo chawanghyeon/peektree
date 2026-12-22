@@ -15,8 +15,8 @@ struct Queue {
 
 pub struct Pool(Arc<(Mutex<Queue>, Condvar)>);
 
-impl Pool {
-    pub fn new() -> Self {
+impl Default for Pool {
+    fn default() -> Self {
         let q = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
         for i in 0..n {
@@ -30,7 +30,9 @@ impl Pool {
         }
         Self(q)
     }
+}
 
+impl Pool {
     pub fn run(&self, fast: bool, j: impl FnOnce() + Send + 'static) {
         let mut q = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
         if fast {
@@ -40,12 +42,6 @@ impl Pool {
         }
         drop(q);
         self.0.1.notify_all();
-    }
-}
-
-impl Default for Pool {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

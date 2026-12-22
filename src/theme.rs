@@ -128,4 +128,21 @@ mod tests {
         assert!(!few_colors(|_| None));
         assert_eq!(near(BG), Color::Indexed(234));
     }
+
+    #[test]
+    fn a_plain_linux_console_gets_fewer_colors() {
+        assert!(few_colors(|k| (k == "TERM").then(|| "linux".into())));
+        assert!(!few_colors(|k| (k == "COLORTERM").then(|| "truecolor".into())));
+    }
+
+    #[test]
+    fn reduced_colors_stay_close() {
+        // 256색 가운데 가장 가까운 번호
+        for (c, want) in
+            [(0xff0000, 196), (0x00ff00, 46), (0x0000ff, 21), (0x4ec9b0, 79), (0xffffff, 255), (0x000000, 232)]
+        {
+            assert_eq!(near(rgb(c)), Color::Indexed(want), "{c:06x}");
+        }
+        assert_eq!(near(Color::Reset), Color::Reset);
+    }
 }

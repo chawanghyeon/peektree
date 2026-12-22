@@ -7,13 +7,13 @@ use crossterm::event::{
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen, SetTitle};
 use crossterm::{cursor, execute, queue};
 use peektree::app::{App, Msg};
-use peektree::{theme, ui};
+use peektree::{theme, ui, watch};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::io::{IsTerminal, Write, stdout};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, channel};
 
 const HELP: &str = "peektree: 워크트리마다 달라진 코드를 터미널에서 읽는 도구
 
@@ -46,35 +46,25 @@ fn main() -> ExitCode {
         eprintln!("peektree는 터미널에서 실행해야 합니다");
         return ExitCode::FAILURE;
     }
-    let (tx, rx) = channel();
-    let app = match App::open(&at, tx.clone(), true) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let r = run(app, &tx, &rx);
-    leave();
-    match r {
+    match start(&at) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("화면을 그리지 못했습니다: {e}");
+            eprintln!("{e}");
             ExitCode::FAILURE
         }
     }
 }
 
+fn start(at: &Path) -> Result<(), String> {
+    let (tx, rx) = channel();
+    let app = App::open(at, tx.clone(), Some(watch::how))?;
+    let r = run(app, &tx, &rx);
+    leave();
+    r.map_err(|e| format!("화면을 그리지 못했습니다: {e}"))
+}
+
 fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
-    let main = std::thread::current().id();
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |i| {
-        // 뒤에서 읽다가 난 오류는 앱이 알려 준다. 화면 위에 덮어쓰지 않는다
-        if std::thread::current().id() == main {
-            leave();
-            hook(i);
-        }
-    }));
+    std::panic::set_hook(on_panic(std::panic::take_hook()));
     terminal::enable_raw_mode()?;
     execute!(
         stdout(),
@@ -118,11 +108,11 @@ fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> s
         draw = false;
         let mut next = match rx.recv_timeout(app.tick()) {
             Ok(m) => Some(m),
-            Err(RecvTimeoutError::Timeout) => {
+            // 보내는 쪽은 앱이 들고 있으므로 끊기지 않는다. 시간이 되어 깨어난 것이다
+            Err(_) => {
                 draw = true;
                 None
             }
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
         // 쌓인 것을 모두 처리하고 한 번만 그린다
         while let Some(m) = next {
@@ -140,6 +130,20 @@ fn run(mut app: App, tx: &std::sync::mpsc::Sender<Msg>, rx: &Receiver<Msg>) -> s
             return Ok(());
         }
     }
+}
+
+type Hook = Box<dyn Fn(&std::panic::PanicHookInfo) + Send + Sync>;
+
+/// 화면을 그리는 스레드에서 난 오류만 터미널을 되돌리고 보여 준다.
+/// 뒤에서 읽다가 난 오류는 앱이 알려 주므로 화면 위에 덮어쓰지 않는다
+fn on_panic(hook: Hook) -> Hook {
+    let main = std::thread::current().id();
+    Box::new(move |i| {
+        if std::thread::current().id() == main {
+            leave();
+            hook(i);
+        }
+    })
 }
 
 /// 터미널을 쓰기 전 상태로 되돌린다

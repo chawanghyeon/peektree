@@ -26,18 +26,21 @@ pub fn command(dir: &Path) -> Command {
 }
 
 pub fn run(dir: &Path, args: &[&str]) -> Res<Vec<u8>> {
-    let o = command(dir).args(args).output().map_err(|e| {
-        if dir.is_dir() {
-            format!("git을 실행하지 못했습니다: {e}")
-        } else {
-            format!("{} 폴더가 없습니다", dir.display())
-        }
-    })?;
+    let o = command(dir).args(args).output().map_err(|e| failed(dir, &e))?;
     if o.status.success() {
         return Ok(o.stdout);
     }
     let e = String::from_utf8_lossy(&o.stderr);
     Err(e.lines().next().unwrap_or("git이 이유 없이 실패했습니다").to_string())
+}
+
+/// git을 켜지 못한 이유
+fn failed(dir: &Path, e: &std::io::Error) -> String {
+    if dir.is_dir() {
+        format!("git을 실행하지 못했습니다: {e}")
+    } else {
+        format!("{} 폴더가 없습니다", dir.display())
+    }
 }
 
 fn text(b: Vec<u8>) -> String {
@@ -77,7 +80,10 @@ pub fn open(at: &Path) -> Res<Repo> {
 
 /// 심볼릭 링크를 푼 경로. Windows의 `\\?\` 앞부분은 git과 ty가 모르므로 뗀다.
 pub fn canon(p: &Path) -> PathBuf {
-    let c = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    short(p.canonicalize().unwrap_or_else(|_| p.to_path_buf()))
+}
+
+fn short(c: PathBuf) -> PathBuf {
     match c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
         Some(s) if !s.starts_with("UNC") => PathBuf::from(s),
         _ => c,
@@ -217,6 +223,13 @@ fn mtime(m: &std::fs::Metadata) -> u64 {
 pub fn status(dir: &Path) -> Res<Vec<Change>> {
     let out = run(dir, &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--find-renames"])?;
     let mut list = parse_status(&text(out));
+    on_disk(dir, &mut list);
+    list.sort_by(|a, b| order(&a.path, &b.path));
+    Ok(list)
+}
+
+/// 고친 파일의 지금 상태를 채운다
+fn on_disk(dir: &Path, list: &mut Vec<Change>) {
     list.retain_mut(|c| {
         if c.kind != Kind::Deleted && !matches!(c.b, Side::Submodule(_)) {
             c.b = disk(dir, &c.path);
@@ -227,8 +240,6 @@ pub fn status(dir: &Path) -> Res<Vec<Change>> {
         }
         true
     });
-    list.sort_by(|a, b| order(&a.path, &b.path));
-    Ok(list)
 }
 
 pub fn parse_status(s: &str) -> Vec<Change> {
@@ -787,12 +798,8 @@ pub fn history(dir: &Path, heads: &[String]) -> Res<Vec<Commit>> {
         "--format=%H%x1f%P%x1f%ct%x1f%s",
         "--stdin",
     ]);
-    let mut p = c
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+    let mut p =
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| failed(dir, &e))?;
     if let Some(mut i) = p.stdin.take() {
         // git이 먼저 끝났으면 아래에서 빈 답을 받는다
         let _ = i.write_all(want.iter().fold(String::new(), |s, h| s + h + "\n").as_bytes());
@@ -887,5 +894,131 @@ mod tests {
         let mut v = ["b.py", "a/z.py", "a/b/c.py", "a.py", "a/a.py"];
         v.sort_by(|a, b| order(a, b));
         assert_eq!(v, ["a/b/c.py", "a/a.py", "a/z.py", "a.py", "b.py"]);
+    }
+
+    #[test]
+    fn status_reads_conflicts_and_renamed_then_deleted_files() {
+        let (h, z) = ("a".repeat(40), "0".repeat(40));
+        let s = [
+            format!("u UU N... 100644 100644 100644 100644 {h} {h} {h} both.py"),
+            format!("u DU N... 100644 000000 100644 100644 {h} {z} {h} theirs.py"),
+            format!("2 RD N... 100644 100644 000000 {h} {h} R100 to.py"),
+            "from.py".into(),
+            format!("2 C. N... 100644 100644 100644 {h} {h} C100 copy.py"),
+            "source.py".into(),
+        ]
+        .join("\0");
+        let got: Vec<_> = parse_status(&s).into_iter().map(|c| (c.path, c.kind, c.old, c.a)).collect();
+        let blob = Side::Blob(h);
+        assert_eq!(
+            got,
+            [
+                ("both.py".into(), Kind::Modified, None, blob.clone()),
+                ("theirs.py".into(), Kind::Added, None, Side::None),
+                ("from.py".into(), Kind::Deleted, None, blob),
+                ("copy.py".into(), Kind::Added, None, Side::None),
+            ]
+        );
+    }
+
+    #[test]
+    fn files_gone_since_the_status_are_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("here.py"), "a\n").unwrap();
+        let mut l = parse_status("? here.py\0? gone.py");
+        on_disk(d.path(), &mut l);
+        assert_eq!(l.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["here.py"]);
+        assert!(matches!(l[0].b, Side::Disk { len: 2, .. }));
+    }
+
+    #[test]
+    fn diff_reads_deletes_conflicts_and_cut_off_answers() {
+        let (h, z) = ("b".repeat(40), "0".repeat(40));
+        let s = format!(
+            ":100644 000000 {h} {z} D\0gone.py\0:000000 000000 {z} {z} U\0both.py\0:100644 100644 {h} {z} M\0both.py\0:100644"
+        );
+        let l = parse_diff(&s).0;
+        assert_eq!(
+            l.iter().map(|c| (c.path.as_str(), c.kind)).collect::<Vec<_>>(),
+            [("gone.py", Kind::Deleted), ("both.py", Kind::Modified)]
+        );
+    }
+
+    #[test]
+    fn reasons_are_told_when_git_cannot_run() {
+        let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let d = tempfile::tempdir().unwrap();
+        assert!(failed(d.path(), &e).starts_with("git을 실행하지 못했습니다"));
+        assert_eq!(run(Path::new("/no/such"), &["status"]).unwrap_err(), "/no/such 폴더가 없습니다");
+        assert!(run(d.path(), &["no-such-command"]).unwrap_err().contains("no-such-command"));
+        assert_eq!(open(Path::new("/no/such")).unwrap_err(), "/no/such 폴더가 없습니다");
+        assert!(open(d.path()).unwrap_err().ends_with("git 저장소가 아닙니다"));
+        assert_eq!(history(d.path(), &[]), Ok(vec![]));
+    }
+
+    #[test]
+    fn windows_paths_lose_their_prefix() {
+        for (p, want) in [(r"\\?\C:\work", r"C:\work"), (r"\\?\UNC\server\x", r"\\?\UNC\server\x"), ("/work", "/work")]
+        {
+            assert_eq!(short(p.into()), PathBuf::from(want));
+        }
+    }
+
+    #[test]
+    fn lines_before_the_first_worktree_are_ignored() {
+        assert_eq!(parse_worktrees("HEAD 12\nworktree /r\nbare\n"), parse_worktrees("worktree /r\nbare\n"));
+    }
+
+    fn repo(args: &[&[&str]]) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        for a in args {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+            all.extend(*a);
+            run(d.path(), &all).unwrap();
+        }
+        d
+    }
+
+    /// 2.41보다 오래된 git에서 쓰는 방법도 같은 값을 센다
+    #[test]
+    fn both_ways_of_counting_distance_agree() {
+        // 같은 초에 만든 커밋도 해시가 다르도록 제목을 다르게 한다
+        let c = |m| ["commit", "-q", "--allow-empty", "-m", m];
+        let d = repo(&[
+            &["init", "-qb", "main"],
+            &c("1"),
+            &["branch", "old"],
+            &c("2"),
+            &c("3"),
+            &["switch", "-qc", "side", "old"],
+            &c("4"),
+        ]);
+        let at = |n: &str| line(d.path(), &["rev-parse", n]).unwrap();
+        let (main, old, side) = (at("main"), at("old"), at("side"));
+        let hashes = [main.clone(), old.clone(), side.clone()];
+        for base in [vec![main.clone()], vec![main.clone(), old.clone()]] {
+            let all = ahead_all(d.path(), &base, &hashes);
+            for h in &hashes {
+                assert_eq!(all.get(h).copied(), ahead(d.path(), &base, h), "{h}");
+            }
+        }
+        assert_eq!(ahead(d.path(), std::slice::from_ref(&main), &side), Some((1, 2)));
+        assert_eq!(ahead(d.path(), &[main, old], &side), Some((1, 0)));
+        assert_eq!(ahead(d.path(), &[], &side), None);
+        assert!(ahead_all(d.path(), &["bad".into()], &[side]).is_empty());
+    }
+
+    #[test]
+    fn the_first_commit_of_a_sha256_repo_is_compared_with_nothing() {
+        let d = repo(&[&["init", "-qb", "main", "--object-format=sha256"]]);
+        std::fs::write(d.path().join("a.py"), "a\n").unwrap();
+        assert_eq!(empty_tree(d.path()), line(d.path(), &["hash-object", "-t", "tree", "--stdin"]).unwrap());
+        run(d.path(), &["add", "a.py"]).unwrap();
+        run(d.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]).unwrap();
+        let l = commit_diff(d.path(), &line(d.path(), &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        assert_eq!(
+            l.iter().map(|c| (c.path.as_str(), c.kind, c.lines)).collect::<Vec<_>>(),
+            [("a.py", Kind::Added, Some((1, 0)))]
+        );
     }
 }

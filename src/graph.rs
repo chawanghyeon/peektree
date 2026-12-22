@@ -281,4 +281,13 @@ mod tests {
         let c = commits(&[("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "")]);
         assert_eq!(draw(&lines(&c, &[], &HashSet::from(["c"]), &HashSet::new())).len(), 5);
     }
+
+    #[test]
+    fn a_merge_joins_a_lane_that_is_already_open() {
+        let c = commits(&[("t", "b"), ("m", "a b"), ("b", "r"), ("a", "r"), ("r", "")]);
+        assert_eq!(
+            draw(&lines(&c, &[], &HashSet::new(), &HashSet::new())),
+            ["● c0", "│ ● c1", "● │ c2", "│ ● c3", "●─╯ c4"]
+        );
+    }
 }

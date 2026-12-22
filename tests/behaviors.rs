@@ -1,31 +1,10 @@
 //! 사용자가 정한 동작을 화면에서 확인한다. 번호는 동작 목록의 번호다.
 
 mod common;
-use common::{Repo, Screen, commit, git, write};
+use common::{NONE, Repo, Screen, commit, git, index, long, need_ty, row, until, write};
 use crossterm::event::{KeyCode, KeyModifiers};
 use peektree::app::Tab;
 use peektree::theme;
-use std::path::Path;
-use std::time::{Duration, Instant};
-
-const NONE: KeyModifiers = KeyModifiers::NONE;
-
-fn row(s: &Screen, t: &str) -> String {
-    s.lines().into_iter().find(|l| l.contains(t)).unwrap_or_else(|| panic!("“{t}” 줄이 없음\n{}", s.text()))
-}
-
-fn index(s: &Screen, t: &str) -> usize {
-    s.lines().iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("“{t}” 줄이 없음\n{}", s.text()))
-}
-
-fn need_ty() {
-    let ty = peektree::lsp::find_ty(Path::new("/x"), Path::new("/x"));
-    assert!(ty.is_some(), "이 시험에는 ty가 필요합니다: uv tool install ty");
-}
-
-fn long(n: usize) -> String {
-    (1..=n).map(|i| format!("v{i} = {i}\n")).collect()
-}
 
 #[test]
 fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
@@ -213,19 +192,6 @@ fn b08_files_are_found_by_part_of_their_name_changed_first() {
     s.key(KeyCode::Enter, NONE);
     assert_eq!(s.app.tab, Tab::Changes);
     s.sees("z = 1");
-}
-
-/// 화면이 바뀔 때까지 기다린다
-fn until(s: &mut Screen, what: &str, ok: impl Fn(&Screen) -> bool) {
-    let end = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < end {
-        s.settle();
-        if ok(s) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("10초 안에 바뀌지 않음: {what}\n{}", s.text());
 }
 
 #[test]

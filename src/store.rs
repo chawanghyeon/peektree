@@ -146,12 +146,16 @@ fn whole(path: &str, b: Vec<u8>) -> Res<Doc> {
     Ok(Doc::file(text(path, b)))
 }
 
-fn disk(p: &Path) -> Res<Vec<u8>> {
-    let fail = |e: std::io::Error| match e.kind() {
+fn failed(e: &std::io::Error) -> String {
+    match e.kind() {
         std::io::ErrorKind::NotFound => "파일이 지워졌습니다.".to_string(),
         std::io::ErrorKind::PermissionDenied => "파일을 읽을 권한이 없습니다.".to_string(),
         _ => format!("파일을 읽지 못했습니다: {e}"),
-    };
+    }
+}
+
+fn disk(p: &Path) -> Res<Vec<u8>> {
+    let fail = |e| failed(&e);
     let m = p.symlink_metadata().map_err(fail)?;
     if m.is_symlink() {
         let to = std::fs::read_link(p).map_err(fail)?;
@@ -181,5 +185,70 @@ pub fn size(n: usize) -> String {
         0..1024 => format!("{n}바이트"),
         1024..1_048_576 => format!("{:.1}KB", n as f64 / 1024.0),
         _ => format!("{:.1}MB", n as f64 / 1_048_576.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(d: &Path, args: &[&str]) -> String {
+        git::line(d, args).unwrap()
+    }
+
+    #[test]
+    fn sizes_are_easy_to_read() {
+        for (n, want) in [(10, "10바이트"), (1536, "1.5KB"), (3 << 20, "3.0MB")] {
+            assert_eq!(size(n), want);
+        }
+    }
+
+    #[test]
+    fn past_contents_survive_a_git_that_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q"]);
+        std::fs::write(d.path().join("a.py"), "a = 1\n").unwrap();
+        let h = git(d.path(), &["hash-object", "-w", "a.py"]);
+        let s = Store::new(d.path());
+        assert_eq!(s.get(&h), Ok(b"a = 1\n".to_vec()));
+        assert_eq!(s.get(&"0".repeat(40)), Err("저장소에 이 내용이 없습니다".into()));
+        // 켜 둔 git이 끝나도 새로 켜서 읽는다
+        let stop = || {
+            let mut c = s.cat.lock().unwrap();
+            let c = &mut c.as_mut().unwrap().child;
+            c.kill().unwrap();
+            c.wait().unwrap();
+        };
+        stop();
+        assert_eq!(s.get(&h), Ok(b"a = 1\n".to_vec()));
+        assert!(s.get("a\nb").unwrap_err().contains("줄바꿈"));
+        let gone = Store::new(Path::new("/no/such"));
+        assert_eq!(gone.get(&h), Err("git에서 내용을 읽지 못했습니다".into()));
+    }
+
+    #[test]
+    fn a_git_that_answers_nothing_is_an_error() {
+        // 저장소가 아니면 git은 답 없이 끝난다
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(Store::new(d.path()).get("HEAD"), Err("git에서 내용을 읽지 못했습니다".into()));
+    }
+
+    #[test]
+    fn files_on_disk_that_cannot_be_opened() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(disk(&d.path().join("gone")), Err("파일이 지워졌습니다.".into()));
+        assert_eq!(disk(d.path()), Err("폴더입니다.".into()));
+        let big = d.path().join("big");
+        std::fs::File::create(&big).unwrap().set_len(MAX + 1).unwrap();
+        assert_eq!(disk(&big), Err("너무 큰 파일입니다. 크기 32.0MB".into()));
+        let e = |k| failed(&std::io::Error::from(k));
+        assert_eq!(e(std::io::ErrorKind::PermissionDenied), "파일을 읽을 권한이 없습니다.");
+        assert!(e(std::io::ErrorKind::TimedOut).starts_with("파일을 읽지 못했습니다: "));
+    }
+
+    #[test]
+    fn a_mark_at_the_start_of_a_file_is_not_text() {
+        assert_eq!(text("a.txt", "\u{feff}첫 줄\n".into()).line(0), "첫 줄");
+        assert_eq!(text("a.txt", vec![b'a', 0xff]).line(0), "a\u{fffd}");
     }
 }
