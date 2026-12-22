@@ -344,6 +344,8 @@ impl View {
         let Slot::Doc(d) = &s.slot else { return };
         let head = u32::from(self.all());
         self.top.1 = match a.line {
+            // 다음 파일의 바로 위
+            None if a.path != s.path => self.height(i) - 1,
             None => 0,
             Some(l) => {
                 let row = d.find(l);
@@ -573,6 +575,17 @@ mod tests {
             w.loaded(&l.path, l.want, Ok(file([5, 50, 5][l.index])));
         }
         assert_eq!(w.top, v.top);
+    }
+
+    #[test]
+    fn the_space_between_files_survives_a_resize_and_a_reread() {
+        let mut v = view(&[5, 50, 50]);
+        v.scroll(58);
+        assert_eq!(v.top, (1, 51));
+        v.resize(Shape { width: 70, height: 10 });
+        assert_eq!(v.top, (1, 51));
+        v.loaded("f1", (Side::None, Side::None), Ok(file(60)));
+        assert_eq!(v.top, (1, 61));
     }
 
     #[test]
