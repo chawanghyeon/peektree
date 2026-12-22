@@ -212,7 +212,13 @@ impl Ui {
             app.tops.insert(app.tab, top);
         }
         // 고정한 줄은 목록을 내려도 위에 남는다
-        let pins: Vec<usize> = (0..top).filter(|&i| self.items[i].pin).collect();
+        let mut pins: Vec<usize> = vec![];
+        for (i, _) in self.items.iter().enumerate().filter(|x| x.1.pin) {
+            // 먼저 고정한 줄에 가려지는 줄도 고정한다
+            if i < top + pins.len() {
+                pins.push(i);
+            }
+        }
         for row in 0..h {
             let i = pins.get(row).copied().unwrap_or(top + row);
             if i >= self.items.len() {

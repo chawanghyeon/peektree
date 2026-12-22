@@ -559,6 +559,20 @@ fn back_returns_across_worktrees_menus_and_places() {
 
 
 
+/// 조금만 넘치는 목록을 내려도 위에 고정한 줄이 모두 남는다
+#[test]
+fn pinned_lines_all_stay() {
+    let r = Repo::new();
+    for i in 0..33 {
+        write(&r.root, &format!("f{i:02}.py"), "x = 1\n");
+    }
+    let mut s = Screen::open(&r.root);
+    s.click("전체 diff");
+    s.sees("33개 파일 +33");
+    s.wheel(true, 5, true);
+    s.sees("f32.py");
+    s.sees("33개 파일 +33");
+}
 
 /// 목록의 줄 수는 사용자의 git 설정과 상관없이 화면에 칠한 줄 수와 같다
 #[test]
