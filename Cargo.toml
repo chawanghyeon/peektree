@@ -47,3 +47,8 @@ all = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# 시험이 화면을 수천 번 그리므로 조금 빠르게 만든다. 고친 뒤 다시 만드는 시간은 그대로다
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
