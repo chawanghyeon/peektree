@@ -164,7 +164,7 @@ impl Tree<'_> {
                 let i = self
                     .leaf(1, "stash", Act::Open(Id::Stash(s.hash.clone())))
                     .prose(s.subject.clone(), fg(theme::INK));
-                self.out.push(self.when(i, s.files, s.time));
+                self.out.push(when(i, self.now, s.files, s.time));
             }
         }
         let tags: Vec<&Ref> = app.refs.of(RefKind::Tag).collect();
@@ -216,11 +216,6 @@ impl Tree<'_> {
     fn leaf(&self, depth: usize, icon: &str, act: Act) -> Item {
         let i = Item::new(act).left(self.gap(depth) + "  ", Style::new());
         if self.pictures { i.icon(icons::line(icon)) } else { i }
-    }
-
-    fn when(&self, i: Item, files: usize, t: i64) -> Item {
-        let i = if files > 0 { i.right(format!("{}개", number(files)), fg(theme::MODIFIED)) } else { i };
-        i.right(format!(" {}", ago(self.now, t)), fg(theme::SOFT))
     }
 
     /// 앞부분이 같은 브랜치가 둘 이상이면 폴더로 묶는다
@@ -349,11 +344,11 @@ impl Tree<'_> {
                         i.fresh = app.fresh.contains_key(&t.path);
                         let time = t.status.as_ref().map_or(0, |s| s.time());
                         let name = if t.main { "메인 폴더" } else { &t.name };
-                        self.when(i.name(name, fg(theme::INK)), 0, time)
+                        when(i.name(name, fg(theme::INK)), self.now, 0, time)
                     }
                     On::Stash(s) => {
                         i.act = Some(Act::Open(Id::Stash(s.hash.clone())));
-                        self.when(i.prose(s.subject.clone(), fg(theme::INK)), s.files, s.time)
+                        when(i.prose(s.subject.clone(), fg(theme::INK)), self.now, s.files, s.time)
                     }
                 },
                 What::Commit(n) => {
@@ -363,12 +358,17 @@ impl Tree<'_> {
                         let color = if r.kind == RefKind::Remote { theme::REMOTE } else { theme::POINTER };
                         i = i.left(format!("{} ", clip(&r.name, 26)), fg(color));
                     }
-                    self.when(i.prose(c.subject.clone(), fg(theme::SOFT)), 0, c.time)
+                    when(i.prose(c.subject.clone(), fg(theme::SOFT)), self.now, 0, c.time)
                 }
             };
             self.out.push(i);
         }
     }
+}
+
+fn when(i: Item, now: i64, files: usize, t: i64) -> Item {
+    let i = if files > 0 { i.right(format!("{}개", number(files)), fg(theme::MODIFIED)) } else { i };
+    i.right(format!(" {}", ago(now, t)), fg(theme::SOFT))
 }
 
 /// 파일 트리를 만드는 방법

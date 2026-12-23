@@ -368,32 +368,37 @@ impl Ui {
                 pins.push(i);
             }
         }
+        let items = std::mem::take(&mut self.items);
         for row in 0..h {
             let i = pins.get(row).copied().unwrap_or(top + row);
-            if i >= self.items.len() {
+            if i >= items.len() {
                 break;
             }
-            self.item(app, buf, i, r.y + row as u16);
+            let y = r.y + row as u16;
+            let lit = self.under(&items, i, y);
+            let pick = app.cursor == Some(i);
+            self.item(app, buf, &items[i], Rect::new(r.x, y, r.width, 1), pick, lit, theme::SIDE);
         }
+        self.items = items;
         let all = self.items.len() as u64;
         bar(buf, Rect::new(r.right() - 1, r.y, 1, r.height), top as u64, all, theme::SIDE);
     }
 
-    fn item(&mut self, app: &App, buf: &mut Buffer, i: usize, y: u16) {
-        let r = Rect::new(self.list.x, y, self.list.width, 1);
-        let it = &self.items[i];
+    /// 목록의 한 줄. `pick`은 키로 고른 줄, `lit`은 함께 밝아질 줄이다
+    #[allow(clippy::too_many_arguments)]
+    fn item(&mut self, app: &App, buf: &mut Buffer, it: &Item, r: Rect, pick: bool, lit: bool, ground: Color) {
+        let y = r.y;
         let on = it.act.as_ref().is_some_and(|a| app.on(a));
-        let pick = app.cursor == Some(i);
         let bg = if on {
             theme::ON
-        } else if it.act.is_some() && (pick || self.over(r) || self.under(i, y)) {
+        } else if it.act.is_some() && (pick || lit || self.over(r)) {
             if it.band { theme::ON } else { theme::HOVER }
         } else if it.fresh {
             theme::FRESH
         } else if it.band {
             theme::BAND
         } else {
-            theme::SIDE
+            ground
         };
         paint(buf, r, bg);
         let end = r.right() - 1;
@@ -446,7 +451,7 @@ impl Ui {
     }
 
     /// 여러 줄로 놓인 커밋은 어느 줄에 마우스가 있어도 함께 밝아진다
-    fn under(&self, i: usize, y: u16) -> bool {
+    fn under(&self, items: &[Item], i: usize, y: u16) -> bool {
         let Some((x, m)) = self.mouse.filter(|m| self.popup.is_none() && self.list.contains((*m).into())) else {
             return false;
         };
@@ -454,9 +459,9 @@ impl Ui {
         let (a, b) = (j.min(i as i64), j.max(i as i64));
         x < self.list.right()
             && a >= 0
-            && matches!(self.items[i].act, Some(Act::Commit(_)))
+            && matches!(items[i].act, Some(Act::Commit(_)))
             && (b - a) < 50
-            && (a..=b).all(|k| self.items.get(k as usize).is_some_and(|t| t.act == self.items[i].act))
+            && (a..=b).all(|k| items.get(k as usize).is_some_and(|t| t.act == items[i].act))
     }
 
     fn title(&mut self, app: &App, buf: &mut Buffer) {
