@@ -813,7 +813,9 @@ impl Ui {
         }
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => self.click(app, at),
+            // macOS는 Ctrl+클릭을 오른쪽 클릭으로 보낸다
             MouseEventKind::Down(MouseButton::Right) if held => self.click(app, at),
+            MouseEventKind::Down(MouseButton::Right) => self.back(app),
             MouseEventKind::Drag(MouseButton::Left) if self.drag => self.seek(app, at.1),
             MouseEventKind::Up(_) => self.drag = false,
             MouseEventKind::ScrollDown => self.wheel(app, at, 3),
@@ -821,6 +823,17 @@ impl Ui {
             _ => return moved || changed,
         }
         true
+    }
+
+    /// 하나 뒤로 간다. 떠 있는 창이 있으면 창만 닫는다
+    fn back(&mut self, app: &mut App) {
+        app.tip = None;
+        self.esc = false;
+        if app.find.is_some() || app.uses.is_some() {
+            (app.find, app.uses) = (None, None);
+        } else {
+            app.go_back();
+        }
     }
 
     fn wheel(&mut self, app: &mut App, at: (u16, u16), by: i64) {

@@ -1,7 +1,7 @@
 //! 지금 파일의 코드에 커서를 두고 고친다.
 
 use crate::common::{NONE, Repo, Screen, commit, git, long, need_ty, write};
-use crossterm::event::{Event, KeyCode, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use peektree::theme;
 use peektree::watch::Dirty;
 
@@ -559,7 +559,11 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
     s.left_click(after(&s, "x = f()"));
     s.typed("0");
     type Way = (&'static str, fn(&mut Screen));
-    let ways: [Way; 11] = [
+    let ways: [Way; 12] = [
+        ("오른쪽 클릭", |s| {
+            s.mouse(MouseEventKind::Down(MouseButton::Right), (150, 20), NONE);
+            s.settle();
+        }),
         ("다른 파일", |s| s.click("b.py")),
         ("뒤로", |s| s.click_right("뒤로")),
         ("Alt+←", |s| s.key(KeyCode::Left, KeyModifiers::ALT)),

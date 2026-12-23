@@ -306,8 +306,31 @@ fn a_click_on_nothing_changes_nothing() {
     s.settle();
     s.mouse(LEFT, (60, 1), CTRL);
     s.settle();
-    s.mouse(MouseEventKind::Down(MouseButton::Right), blank, NONE);
-    s.settle();
+    assert_eq!(s.text(), seen);
+}
+
+/// 오른쪽 클릭은 어디서든 하나 뒤로 간다. 떠 있는 창이 있으면 창만 닫는다
+#[test]
+fn a_right_click_goes_back() {
+    let (_r, mut s) = reading();
+    s.click("README.md");
+    let right = |s: &mut Screen, at| {
+        s.mouse(MouseEventKind::Down(MouseButton::Right), at, NONE);
+        s.settle();
+    };
+    s.key(KeyCode::Char('p'), CTRL);
+    s.sees("찾을 파일 이름을 치세요.");
+    right(&mut s, (60, 10));
+    s.misses("찾을 파일 이름을 치세요.");
+    s.sees("# shop");
+    // 목록 위에서 눌러도 그 줄을 고르지 않는다
+    let at = s.at(".gitignore", true).unwrap();
+    right(&mut s, at);
+    s.sees("v1 = 1");
+    right(&mut s, (150, 10));
+    assert!(!s.app.can_back());
+    let seen = s.text();
+    right(&mut s, (150, 10));
     assert_eq!(s.text(), seen);
 }
 
