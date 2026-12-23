@@ -2,6 +2,7 @@
 
 use crate::text::Text;
 use imara_diff::{Algorithm, Diff, InternedInput};
+use std::ops::Range;
 use std::sync::Arc;
 
 /// 바뀐 줄 앞뒤로 함께 보여 주는 줄 수
@@ -152,6 +153,55 @@ fn hunks(a: &Text, b: &Text) -> Vec<imara_diff::Hunk> {
     d.hunks().collect()
 }
 
+/// 짝이 되는 두 줄에서 서로 다른 낱말의 자리. 같은 낱말이 반도 안 되면 다른 줄이므로 아무 데도 없다
+pub fn words(a: &str, b: &str) -> [Vec<Range<usize>>; 2] {
+    // 압축한 코드처럼 아주 긴 줄은 그릴 때마다 견주기에 무겁다
+    if a.len().max(b.len()) > 4096 {
+        return [vec![], vec![]];
+    }
+    let (x, y) = (tokens(a), tokens(b));
+    let mut input: InternedInput<&str> = InternedInput::default();
+    input.update_before(x.iter().map(|r| &a[r.clone()]));
+    input.update_after(y.iter().map(|r| &b[r.clone()]));
+    let d = Diff::compute(Algorithm::Myers, &input);
+    let join = |t: &[Range<usize>], r: Range<u32>| match &t[r.start as usize..r.end as usize] {
+        [] => None,
+        t => Some(t[0].start..t[t.len() - 1].end),
+    };
+    let [mut old, mut new] = [vec![], vec![]];
+    for h in d.hunks() {
+        old.extend(join(&x, h.before));
+        new.extend(join(&y, h.after));
+    }
+    // 빈칸을 뺀 낱말의 반은 같아야 한다
+    let alike = |s: &str, all: &[Range<usize>], cut: &[Range<usize>]| {
+        let word = |r: &&Range<usize>| !s[(*r).clone()].trim().is_empty();
+        let gone = |r: &&Range<usize>| cut.iter().any(|c| c.contains(&r.start));
+        all.iter().filter(word).filter(gone).count() * 2 <= all.iter().filter(word).count()
+    };
+    if alike(a, &x, &old) && alike(b, &y, &new) { [old, new] } else { [vec![], vec![]] }
+}
+
+/// 이름, 이어진 빈칸, 나머지 글자 하나씩으로 나눈다
+fn tokens(s: &str) -> Vec<Range<usize>> {
+    let kind = |c: char| match c {
+        _ if c.is_alphanumeric() || c == '_' => 0,
+        _ if c.is_whitespace() => 1,
+        _ => 2,
+    };
+    let mut out: Vec<Range<usize>> = vec![];
+    let mut last = 2;
+    for (i, c) in s.char_indices() {
+        let (k, end) = (kind(c), i + c.len_utf8());
+        match out.last_mut().filter(|_| k == last && k != 2) {
+            Some(r) => r.end = end,
+            None => out.push(i..end),
+        }
+        last = k;
+    }
+    out
+}
+
 /// 파일이 바뀐 뒤 같은 코드가 놓인 줄. 그 줄이 지워졌으면 그 자리의 줄
 pub fn follow(old: &Text, new: &Text, line: u32) -> u32 {
     let mut shift = 0i64;
@@ -186,6 +236,25 @@ mod tests {
             d.rows,
             [Row::Same(0, 0), Row::Changed(1, 1), Row::Changed(2, 2), Row::Changed(NONE, 3), Row::Same(3, 4)]
         );
+    }
+
+    #[test]
+    fn only_the_changed_words_of_a_line_are_told() {
+        let of = |a: &str, b: &str| {
+            let [x, y] = words(a, b);
+            let cut = |s: &str, r: Vec<Range<usize>>| r.into_iter().map(|r| s[r].to_string()).collect::<Vec<_>>();
+            (cut(a, x), cut(b, y))
+        };
+        let same = |a: &[&str], b: &[&str]| {
+            (a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), b.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(of("fn when(x)", "fn when_changed(x)"), same(&["when"], &["when_changed"]));
+        assert_eq!(of("f(a, b)", "f(a)"), same(&[", b"], &[]));
+        assert_eq!(of("note(\"불러오는 중\")", "note(\"읽는 중\")"), same(&["불러오는"], &["읽는"]));
+        assert_eq!(of("  a = 1", "    a = 1"), same(&["  "], &["    "]), "들여쓰기만 바뀐 것도 알린다");
+        assert_eq!(of("gone = 1", "print(x)"), same(&[], &[]), "거의 다 다르면 줄 전체가 바뀐 것이다");
+        let long = "a ".repeat(3000);
+        assert_eq!(of(&long, &(long.clone() + "b")), same(&[], &[]));
     }
 
     #[test]

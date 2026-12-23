@@ -135,6 +135,38 @@ fn b06_23_changes_sit_side_by_side_with_syntax_colors() {
     assert_eq!(s.text().matches("v14 = 14").count(), 1, "같은 줄은 한 번만 보인다");
 }
 
+/// 바뀐 줄에서는 달라진 글자에만 진한 바탕을 깐다
+#[test]
+fn only_the_changed_letters_stand_out() {
+    let r = Repo::new();
+    write(&r.root, "a.py", "def when(a, b):\n    x = one(a) + two(b)\n    gone = 1\n");
+    commit(&r.root, "전");
+    write(&r.root, "a.py", "def when_changed(a, b):\n    x = ten(a) + two(c)\n    print(\"all new\", b)\n");
+    let mut s = Screen::open(&r.root);
+    s.menu_of("미커밋", 1);
+    s.click("a.py");
+    let look = |s: &Screen| -> Vec<String> {
+        let mut out = vec![];
+        for bg in [theme::DEL_HOT, theme::ADD_HOT] {
+            for y in 1..s.buf.area.height - 1 {
+                let hot = (0..s.buf.area.width).map(|x| &s.buf[(x, y)]);
+                let t: String = hot.map(|c| if c.bg == bg { c.symbol() } else { " " }).collect();
+                out.extend(t.split_whitespace().map(String::from));
+            }
+        }
+        out
+    };
+    // 거의 다 다른 셋째 줄은 줄 전체의 색만으로 알린다
+    let want = ["when", "one", "b", "when_changed", "ten", "c"];
+    assert_eq!(look(&s), want, "{}", s.text());
+    assert_eq!(s.color("(a, b)", false).1, theme::DEL_BG);
+    assert_eq!(s.color("print", false).1, theme::ADD_BG);
+    // 위아래로 놓여도 같다
+    s.buf.resize(ratatui::layout::Rect::new(0, 0, 110, 40));
+    s.settle();
+    assert_eq!(look(&s), want, "{}", s.text());
+}
+
 #[test]
 fn b07_21_files_open_first_and_unchanged_files_can_be_read() {
     let r = Repo::new();

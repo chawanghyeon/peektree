@@ -1,7 +1,7 @@
 //! 화면을 그리고, 클릭과 키를 앱의 동작으로 바꾼다.
 
 use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, Uses, short};
-use crate::diff::{Doc, NONE, Row};
+use crate::diff::{self, Doc, NONE, Row};
 use crate::edit::Go;
 use crate::git::Kind;
 use crate::icons::{self, Icon};
@@ -14,6 +14,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use std::ops::Range;
 use std::time::Instant;
 
 /// 화면에 그려진 코드 한 조각. 누른 자리의 글자를 찾는 데 쓴다
@@ -590,7 +591,14 @@ impl Ui {
         let mut side = |buf: &mut Buffer, r: Rect, t: &Text, line: u32, part: u32, look: Look, new: u32| {
             // 양쪽의 폭이 한 칸 다를 수 있어 왼쪽 폭으로 줄을 나눈다
             let w = (left.width.saturating_sub(GUTTER + 1)).max(8) as usize;
-            if let Some((from, to)) = code_line(buf, r, w, t, line, part, look)
+            let words = match d.rows[row] {
+                Row::Changed(a, b) if a != NONE && b != NONE => {
+                    let [old, new] = diff::words(d.a.line(a as usize), d.b.line(b as usize));
+                    if look == Look::Old { old } else { new }
+                }
+                _ => vec![],
+            };
+            if let Some((from, to)) = code_line(buf, r, w, t, line, part, look, &words)
                 && new != NONE
             {
                 self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), line: new, part, from, to });
@@ -1350,7 +1358,8 @@ enum Look {
     New,
 }
 
-/// 코드 한 줄의 한 조각을 그리고, 그린 글자의 범위를 답한다
+/// 코드 한 줄의 한 조각을 그리고, 그린 글자의 범위를 답한다. `words`는 짝이 되는 줄과 다른 자리다
+#[allow(clippy::too_many_arguments)]
 fn code_line(
     buf: &mut Buffer,
     r: Rect,
@@ -1359,6 +1368,7 @@ fn code_line(
     line: u32,
     part: u32,
     look: Look,
+    words: &[Range<usize>],
 ) -> Option<(usize, usize)> {
     if line == NONE {
         paint(buf, r, theme::NONE_BG);
@@ -1403,6 +1413,10 @@ fn code_line(
         let w = c.width as u16;
         if c.at >= from {
             glyph(buf, x, r.y, c.text, w, theme::tok(t.tok(start + c.at)));
+            if words.iter().any(|r| r.contains(&c.at)) {
+                let bg = if look == Look::Old { theme::DEL_HOT } else { theme::ADD_HOT };
+                buf.set_style(Rect::new(x, r.y, w, 1), Style::new().bg(bg));
+            }
             // 들여쓰기 안내선
             if part == 0 && c.at < lead && lead < l.len() && col % 4 == 0 {
                 glyph(buf, x, r.y, "│", 1, fg(theme::GUIDE));

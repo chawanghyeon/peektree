@@ -29,6 +29,9 @@ pub const ADDED: Color = rgb(0x73c991);
 pub const DELETED: Color = rgb(0xf48771);
 pub const ADD_BG: Color = rgb(0x2b3a2a);
 pub const DEL_BG: Color = rgb(0x4b2526);
+/// 바뀐 줄에서 달라진 글자의 바탕
+pub const ADD_HOT: Color = rgb(0x2f7436);
+pub const DEL_HOT: Color = rgb(0x843638);
 pub const NONE_BG: Color = rgb(0x232323);
 pub const HIT_BG: Color = rgb(0x3a3d41);
 pub const HEAD_BG: Color = rgb(0x333333);
