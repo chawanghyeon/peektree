@@ -898,7 +898,7 @@ impl Ui {
             MouseEventKind::Down(MouseButton::Left) => self.click(app, at),
             // macOS는 Ctrl+클릭을 오른쪽 클릭으로 보낸다
             MouseEventKind::Down(MouseButton::Right) if held => self.click(app, at),
-            MouseEventKind::Down(MouseButton::Right) => self.back(app),
+            MouseEventKind::Down(MouseButton::Middle | MouseButton::Right) => self.back(app),
             MouseEventKind::Drag(MouseButton::Left) if self.drag => self.seek(app, at.1),
             MouseEventKind::Up(_) => self.drag = false,
             MouseEventKind::ScrollDown => self.wheel(app, at, 3),

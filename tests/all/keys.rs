@@ -354,28 +354,34 @@ fn the_current_menu_again_folds_the_list() {
     s.sees("# 고침");
 }
 
-/// 오른쪽 클릭은 어디서든 하나 뒤로 간다. 떠 있는 창이 있으면 창만 닫는다
+/// 휠 클릭과 오른쪽 클릭은 어디서든 하나 뒤로 간다. 떠 있는 창이 있으면 창만 닫는다
 #[test]
-fn a_right_click_goes_back() {
+fn a_wheel_or_right_click_goes_back() {
+    for button in [MouseButton::Middle, MouseButton::Right] {
+        goes_back(button);
+    }
+}
+
+fn goes_back(button: MouseButton) {
     let (_r, mut s) = reading();
     s.click("README.md");
-    let right = |s: &mut Screen, at| {
-        s.mouse(MouseEventKind::Down(MouseButton::Right), at, NONE);
+    let back = |s: &mut Screen, at| {
+        s.mouse(MouseEventKind::Down(button), at, NONE);
         s.settle();
     };
     s.key(KeyCode::Char('p'), CTRL);
     s.sees("찾을 파일 이름을 치세요.");
-    right(&mut s, (60, 10));
+    back(&mut s, (60, 10));
     s.misses("찾을 파일 이름을 치세요.");
     s.sees("# shop");
     // 목록 위에서 눌러도 그 줄을 고르지 않는다
     let at = s.at(".gitignore", true).unwrap();
-    right(&mut s, at);
+    back(&mut s, at);
     s.sees("v1 = 1");
-    right(&mut s, (150, 10));
+    back(&mut s, (150, 10));
     assert!(!s.app.can_back());
     let seen = s.text();
-    right(&mut s, (150, 10));
+    back(&mut s, (150, 10));
     assert_eq!(s.text(), seen);
 }
 
