@@ -24,8 +24,8 @@ fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
     let main = index(&s, "▾ 워크트리") + 1;
     assert_eq!(left(&s, main), "shop");
     assert_eq!(index(&s, "t33"), main + 1);
-    // 이름만 보여 준다
-    assert_eq!(left(&s, main + 1), "t33");
+    // 이름과, 커밋하지 않은 변경이 있다는 점만 보여 준다
+    assert_eq!(left(&s, main + 1), "t33 •");
     assert_eq!(left(&s, index(&s, "● main")), "● main");
     // 목록을 내려도 메인 폴더는 위에 남는다
     s.buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 160, 40));
@@ -133,6 +133,38 @@ fn b06_23_changes_sit_side_by_side_with_syntax_colors() {
     assert!(index(&s, "v15 = 15") < index(&s, "def v15():"));
     assert_eq!(s.text().matches('z').count(), 150);
     assert_eq!(s.text().matches("v14 = 14").count(), 1, "같은 줄은 한 번만 보인다");
+}
+
+/// 커밋하지 않은 변경이 있는 워크트리는 이름 옆의 점으로 안다
+#[test]
+fn a_dot_marks_worktrees_with_changes() {
+    let r = Repo::new();
+    let (a, _b) = (r.tree("aa"), r.tree("bb"));
+    write(&a, "new.py", "x = 1\n");
+    let mut s = Screen::open(&r.root);
+    let rows = |s: &Screen| {
+        let all: Vec<String> = s.list().iter().map(|l| l.trim_matches([' ', '❯']).to_string()).collect();
+        ["shop", "aa", "bb"].map(|n| all.iter().find(|l| l.starts_with(n)).unwrap().clone())
+    };
+    assert_eq!(rows(&s), ["shop", "aa •", "bb"], "{}", s.text());
+    assert_eq!(s.color("•", true).0, theme::MODIFIED);
+    // 이름이 길어 줄어도 점은 남는다
+    let long = r.tree(&"long-name-".repeat(5));
+    write(&long, "new.py", "x = 1\n");
+    let s2 = Screen::open(&r.root);
+    assert!(
+        s2.list().iter().any(|l| l.contains("long-name-") && l.contains("…") && l.ends_with(" •")),
+        "{}",
+        s2.text()
+    );
+    // 고치거나 커밋하면 따라 바뀐다
+    write(&r.root, "README.md", "# 고침\n");
+    commit(&a, "에이전트의 커밋");
+    for p in [&r.root, &a] {
+        s.app.dirty(peektree::watch::Dirty::Tree(p.clone()));
+    }
+    s.settle();
+    assert_eq!(rows(&s), ["shop •", "aa", "bb"], "{}", s.text());
 }
 
 /// 바뀐 줄에서는 달라진 글자에만 진한 바탕을 깐다
@@ -518,7 +550,7 @@ fn back_returns_across_worktrees_menus_and_places() {
     s.wheel(false, 2, true);
     keep(&s);
     s.menu("Git");
-    s.click("  bb  ");
+    s.click("  bb •");
     s.click("▸ 📁 many");
     s.click("f05.py");
     s.wheel(false, 9, true);
@@ -655,7 +687,7 @@ fn back_returns_the_list_across_worktrees() {
     s.wheel(true, 5, true);
     let changes = s.text();
     s.menu("Git");
-    s.click("  bb  ");
+    s.click("  bb •");
     s.key(KeyCode::Backspace, NONE);
     s.menu_of("미커밋", 90);
     assert_eq!(s.text(), changes);

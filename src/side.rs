@@ -4,7 +4,7 @@ use crate::app::{Act, App, Id, Load, Tab, short};
 use crate::git::{self, Change, Kind, Ref, RefKind};
 use crate::graph::{self, Leaf, Mark, What};
 use crate::icons::{self, Icon};
-use crate::text::{clip, number, width};
+use crate::text::{clip, number, squeeze, width};
 use crate::theme::{self, bold, fg};
 use ratatui::style::{Modifier, Style};
 use std::collections::{HashMap, HashSet};
@@ -281,10 +281,17 @@ impl Tree<'_> {
 
     fn worktree(&mut self, i: usize) {
         let t = &self.app.trees[i];
-        let mut o = self.leaf(1, "folder", Act::Open(Id::Tree(t.path.clone()))).name(t.name.clone(), fg(theme::INK));
+        let mut o = self.leaf(1, "folder", Act::Open(Id::Tree(t.path.clone())));
+        // 긴 이름이 뒤에 붙는 점을 밀어내지 않게 줄여 둔다
+        let used: usize = o.left.iter().map(|s| width(&s.text)).sum();
+        o = o.name(squeeze(&t.name, self.w.saturating_sub(used + 3)), fg(theme::INK));
         (o.pin, o.fresh) = (t.main, self.app.fresh.contains_key(&t.path));
-        if let Some(e) = t.status.as_ref().and_then(|s| s.error.as_ref()) {
-            o = o.left(format!("  {e}"), fg(theme::SOFT));
+        if let Some(s) = &t.status {
+            if let Some(e) = &s.error {
+                o = o.left(format!("  {e}"), fg(theme::SOFT));
+            } else if !s.files.is_empty() {
+                o = o.left(" •", fg(theme::MODIFIED));
+            }
         }
         self.out.push(o);
     }
