@@ -1,6 +1,6 @@
 //! 진짜 터미널처럼 만든 창에서 프로그램을 켜고 끈다.
 
-use crate::common::{Repo, write};
+use crate::common::{Repo, Screen, git, write};
 use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -205,6 +205,8 @@ fn typing_goes_into_the_code() {
 #[test]
 fn edits_and_messages_are_drawn_without_a_key() {
     let r = Repo::new();
+    git(&r.root, &["branch", "old"]);
+    let (x, y) = Screen::open(&r.root).at("  old  ", true).unwrap();
     let mut t = Term::open(&r.root);
     t.wait("Git");
     // 찾는 동안에는 커서가 보인다
@@ -213,9 +215,19 @@ fn edits_and_messages_are_drawn_without_a_key() {
     t.wait_from(0, "\x1b[?25h");
     assert!(cfg!(windows) || t.out.contains("\x1b[>1u"), "키보드 확장을 켜지 않음\n{:?}", t.out);
     t.send("\x1b");
+    // 바로 이어 보내면 Esc 두 번으로 읽힌다
+    t.caret(false);
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
+    t.wait("README.md");
     write(&r.root, "born.py", "a = 1\n");
-    // 알림이 떴다가 저절로 사라져 원래 줄이 다시 나온다
-    t.wait("고쳤습니다");
+    t.wait("born.py");
+    // 보던 브랜치가 지워졌다는 알림이 떴다가 저절로 사라져 원래 줄이 다시 나온다
+    t.send("1");
+    t.wait("old");
+    t.send(&format!("\x1b[<0;{0};{1}M\x1b[<0;{0};{1}m", x + 4, y + 1));
+    t.wait("README.md");
+    git(&r.root, &["branch", "-D", "old"]);
+    t.wait("보고 있던 브랜치가 지워졌습니다");
     let seen = Instant::now();
     t.wait("클릭 정의와 사용하는 곳");
     assert!(seen.elapsed() < Duration::from_secs(10), "늦게 사라짐: {:?}", seen.elapsed());

@@ -218,7 +218,7 @@ fn a_page_of_all_changes_and_the_graph_follow_edits() {
     write(&r.root, "fresh.py", "x = 1\n");
     reread_tree(&mut s, &r.root);
     s.sees("1개 파일 +1");
-    assert_eq!(tip(&s), "에이전트가 방금 이 워크트리를 고쳤습니다");
+    assert_eq!(tip(&s), "", "따라 바뀌기만 하고 아래 키 안내를 덮지 않는다");
     s.click("fresh.py");
     s.sees("x = 1");
 }

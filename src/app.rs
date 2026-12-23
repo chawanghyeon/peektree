@@ -245,7 +245,7 @@ pub struct App {
     /// 목록 위에서 마우스가 마지막으로 움직인 때
     pub hover: Option<Instant>,
     pub quit: bool,
-    /// 여기서 저장한 파일과 그때의 상태. 에이전트가 고친 것과 가려 낸다
+    /// 여기서 저장한 파일과 그때의 상태. 밖에서 고친 것과 가려 낸다
     saved: Vec<(PathBuf, String, Side)>,
     seq: u64,
     pub now: fn() -> i64,
@@ -609,9 +609,6 @@ impl App {
         }
         self.tell_ty(before.map(|b| b.files).unwrap_or_default(), &s.files);
         self.put_status(s);
-        if news {
-            self.say("에이전트가 방금 이 워크트리를 고쳤습니다");
-        }
         if listed {
             self.load_files();
         }

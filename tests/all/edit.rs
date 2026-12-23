@@ -938,14 +938,13 @@ fn an_emptied_file_can_be_saved() {
     s.sees("빈 파일입니다.");
 }
 
-/// 내가 저장한 것을 에이전트가 고쳤다고 알리지 않는다
+/// 밖에서 고치면 왼쪽 줄이 잠깐 밝아지고, 내가 저장한 것에는 밝아지지 않는다
 #[test]
-fn my_own_save_is_not_called_an_agent() {
-    const AGENT: &str = "에이전트가 방금 이 워크트리를 고쳤습니다";
+fn only_outside_edits_light_up_the_row() {
     let (r, mut s) = opened("a.py", "x = 1\n");
     write(&r.root, "b.py", "b = 1\n");
     again(&r, &mut s);
-    s.sees(AGENT);
+    assert!(s.app.fresh.contains_key(&r.root));
     s.app.fresh.clear();
     s.left_click(after(&s, "x = 1"));
     for n in 0..3 {
@@ -957,12 +956,15 @@ fn my_own_save_is_not_called_an_agent() {
     }
     write(&r.root, "b.py", "b = 1000\n");
     again(&r, &mut s);
-    s.sees(AGENT);
-    // 같은 파일이라도 에이전트가 고치면 알린다
+    assert!(s.app.fresh.contains_key(&r.root));
+    // 저장했다는 답을 밖에서 고친 일이 덮지 않는다
+    s.sees("저장했습니다");
+    s.app.fresh.clear();
+    // 같은 파일이라도 밖에서 고치면 밝아진다
     s.key(KeyCode::F(1), NONE);
     write(&r.root, "a.py", "x = 1000000\n");
     again(&r, &mut s);
-    s.sees(AGENT);
+    assert!(s.app.fresh.contains_key(&r.root));
     s.sees("x = 1000000");
 }
 
