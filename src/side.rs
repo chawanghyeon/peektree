@@ -248,17 +248,11 @@ impl Tree<'_> {
     }
 
     fn branch(&mut self, r: &Ref, depth: usize, name: &str) {
-        let used = (r.kind == RefKind::Local)
-            .then(|| self.app.trees.iter().find(|t| t.branch.as_ref() == Some(&r.name)))
-            .flatten();
-        let mark = if used.is_some_and(|t| t.main) { "● " } else { "  " };
+        let main = self.app.trees.iter().find(|t| t.main).and_then(|t| t.branch.as_ref());
+        let mark = if r.kind == RefKind::Local && main == Some(&r.name) { "● " } else { "  " };
         let mut i = Item::new(Act::Open(Id::Ref(r.kind, r.name.clone())))
             .left(format!("{}{mark}", " ".repeat(depth * 2 + 1)), fg(theme::INK))
-            .name(pad(name, 15, 26), fg(theme::INK));
-        if let Some(t) = used {
-            i = i.left(format!("  {}", if t.main { "메인 폴더" } else { &t.name }), fg(theme::POINTER));
-        }
-        i = i.left(format!("  {}", r.subject), fg(theme::SOFT));
+            .name(name, fg(theme::INK));
         if r.kind != RefKind::Tag
             && let Some(&(a, d)) = self.app.ahead.get(&r.hash)
         {
@@ -271,30 +265,19 @@ impl Tree<'_> {
             }
             i = i.right(s.join(" "), fg(theme::MODIFIED));
         }
-        self.out.push(self.when(i, 0, r.time));
+        self.out.push(i);
     }
 
     fn worktree(&mut self, i: usize) {
         let t = &self.app.trees[i];
         let mut o = Item::new(Act::Open(Id::Tree(t.path.clone())))
             .left(indent(1), Style::new())
-            .name(pad(&t.name, 15, 26), fg(theme::INK));
+            .name(t.name.clone(), fg(theme::INK));
         (o.pin, o.fresh) = (t.main, self.app.fresh.contains_key(&t.path));
-        if t.main {
-            o = o.left("  메인 폴더", fg(theme::POINTER));
+        if let Some(e) = t.status.as_ref().and_then(|s| s.error.as_ref()) {
+            o = o.left(format!("  {e}"), fg(theme::SOFT));
         }
-        let Some(s) = &t.status else {
-            self.out.push(o.left("  읽는 중", fg(theme::SOFT)));
-            return;
-        };
-        let sub = match (&s.error, s.files.is_empty()) {
-            (Some(e), _) => e.clone(),
-            (None, true) => "미커밋 없음".into(),
-            _ if t.main => t.branch.clone().unwrap_or_default(),
-            _ => s.top.iter().map(|d| d.rsplit('/').next().unwrap_or(d)).collect::<Vec<_>>().join(", "),
-        };
-        let (n, time) = (s.files.len(), s.time());
-        self.out.push(self.when(o.left(format!("  {sub}"), fg(theme::SOFT)), n, time));
+        self.out.push(o);
     }
 
     fn graph(&mut self, pairs: &HashSet<String>) {
@@ -348,9 +331,9 @@ impl Tree<'_> {
                         let t = &app.trees[*t];
                         i.act = Some(Act::Open(Id::Tree(t.path.clone())));
                         i.fresh = app.fresh.contains_key(&t.path);
-                        let (n, time) = t.status.as_ref().map_or((0, 0), |s| (s.files.len(), s.time()));
+                        let time = t.status.as_ref().map_or(0, |s| s.time());
                         let name = if t.main { "메인 폴더" } else { &t.name };
-                        self.when(i.name(name, fg(theme::INK)), n, time)
+                        self.when(i.name(name, fg(theme::INK)), 0, time)
                     }
                     On::Stash(s) => {
                         i.act = Some(Act::Open(Id::Stash(s.hash.clone())));

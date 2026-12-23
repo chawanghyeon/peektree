@@ -262,11 +262,17 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(d.path()).status();
         assert!(init.unwrap().success());
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+        let first = ["commit", "-qm", "first", "--allow-empty"];
+        let commit = std::process::Command::new("git").args(who).args(first).current_dir(d.path()).status();
+        assert!(commit.unwrap().success());
         let f = std::fs::File::create(d.path().join("born.py")).unwrap();
         f.set_modified(std::time::SystemTime::now() - Duration::from_secs(57)).unwrap();
         let (tx, rx) = channel();
         let mut app = App::open(d.path(), tx.clone(), None).unwrap();
         app.idle = Duration::from_millis(50);
+        // 시간은 커밋 그래프에 나온다
+        app.act(peektree::app::Act::Fold("g".into()));
         let out = Out::default();
         let seen = out.clone();
         let user = std::thread::spawn(move || {

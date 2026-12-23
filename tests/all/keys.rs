@@ -107,7 +107,7 @@ fn arrows_choose_fold_and_open() {
     assert!(s.picked().contains("aa"), "끝에서는 멈춘다");
     // 워크트리는 접을 것이 없다
     s.key(KeyCode::Left, NONE);
-    s.sees("  aa ");
+    s.sees("  aa");
     s.key(KeyCode::Up, NONE);
     s.key(KeyCode::Up, NONE);
     assert!(s.picked().contains("▾ 워크트리 2"));
@@ -115,9 +115,9 @@ fn arrows_choose_fold_and_open() {
     assert!(s.picked().contains("▾ 워크트리 2"), "이미 펼쳐져 있다");
     s.key(KeyCode::Left, NONE);
     assert!(s.picked().contains("▸ 워크트리 2"));
-    s.misses("  aa ");
+    s.misses("  aa");
     s.key(KeyCode::Enter, NONE);
-    s.sees("  aa ");
+    s.sees("  aa");
     s.key(KeyCode::Esc, NONE);
     assert_eq!(s.app.cursor, None);
     let seen = s.text();

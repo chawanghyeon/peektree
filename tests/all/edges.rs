@@ -257,28 +257,28 @@ fn the_list_does_not_move_under_the_mouse() {
     std::thread::sleep(Duration::from_millis(20));
     write(&a, "a.py", "a = 1\n");
     let mut s = Screen::open(&r.root);
-    assert!(index(&s, "  aa  ") < index(&s, "  bb  "));
+    assert!(index(&s, "  aa") < index(&s, "  bb"));
     std::thread::sleep(Duration::from_millis(20));
     write(&b, "b.py", "b = 2\n");
-    let at = s.spot("  aa  ");
+    let at = s.spot("  aa");
     s.mouse(MouseEventKind::Moved, at, NONE);
     s.app.dirty(Dirty::Tree(b.clone()));
     s.app.settle(&s.rx);
     s.draw();
-    assert!(index(&s, "  aa  ") < index(&s, "  bb  "));
+    assert!(index(&s, "  aa") < index(&s, "  bb"));
     s.mouse(MouseEventKind::Moved, (5, 5), NONE);
     s.draw();
-    assert_eq!(s.color("  bb  ", true).1, theme::FRESH, "방금 바뀐 줄은 밝다");
+    assert_eq!(s.color("  bb", true).1, theme::FRESH, "방금 바뀐 줄은 밝다");
     // 마우스가 쉬면 순서를 맞춘다
     s.app.hover = Some(Instant::now() - Duration::from_secs(2));
     s.app.tick();
     s.draw();
-    assert!(index(&s, "  bb  ") < index(&s, "  aa  "));
+    assert!(index(&s, "  bb") < index(&s, "  aa"));
     // 시간이 지나면 밝은 줄이 돌아온다
     s.app.fresh.values_mut().for_each(|t| *t = Instant::now());
     s.app.tick();
     s.draw();
-    assert_eq!(s.color("  bb  ", true).1, theme::SIDE);
+    assert_eq!(s.color("  bb", true).1, theme::SIDE);
 }
 
 #[test]
@@ -328,9 +328,13 @@ fn a_worktree_born_later_is_watched_too() {
     let t = r.tree("born");
     until(&mut s, "새 워크트리", |s| s.text().contains("워크트리 2"));
     // 처음 읽은 뒤의 수정이어야 살피고 있는지 안다
-    until(&mut s, "첫 상태", |s| row(s, "  born ").contains("미커밋 없음"));
+    let files = |s: &Screen| {
+        let t = s.app.trees.iter().find(|t| t.name == "born");
+        t.and_then(|t| t.status.as_ref()).map(|s| s.files.len())
+    };
+    until(&mut s, "첫 상태", |s| files(s) == Some(0));
     write(&t, "one.py", "a = 1\n");
-    until(&mut s, "새 워크트리의 파일", |s| row(s, "  born ").contains("1개"));
+    until(&mut s, "새 워크트리의 파일", |s| files(s) == Some(1));
 }
 
 /// 이미 목록에서 빠진 워크트리의 알림이 늦게 와도 아무 일이 없다
@@ -614,7 +618,7 @@ fn remote_branches_are_grouped_by_remote() {
     let mut s = Screen::open(&r.root);
     s.click("▸ 원격 2");
     s.click("▸ origin 2");
-    s.sees("    work ");
+    s.sees("    work");
 }
 
 #[test]

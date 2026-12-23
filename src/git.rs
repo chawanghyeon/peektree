@@ -124,8 +124,6 @@ pub struct Status {
     pub files: Vec<Change>,
     /// 마지막으로 고친 시각. 고친 파일이 없으면 마지막 커밋 시각 (나노초)
     pub nanos: u64,
-    /// 많이 고친 폴더 두 개
-    pub top: Vec<String>,
     /// 폴더가 지워졌거나 읽지 못한 이유
     pub error: Option<String>,
 }
@@ -346,30 +344,25 @@ pub fn parse_status(s: &str) -> Vec<Change> {
     out
 }
 
-/// 고친 파일의 시각 중 가장 늦은 것과 많이 고친 폴더를 구한다
+/// 고친 파일과 그 시각 중 가장 늦은 것을 구한다
 pub fn summary(dir: &Path, head: &str) -> Status {
     let files = match status(dir) {
         Ok(f) => f,
         Err(e) => return Status { error: Some(e), ..Default::default() },
     };
     let mut nanos = 0;
-    let mut dirs: HashMap<&str, usize> = HashMap::new();
     for c in &files {
         nanos = nanos.max(match c.b {
             Side::Disk { time, .. } => time,
             // 지운 파일은 시각이 없으므로 들어 있던 폴더의 시각을 쓴다
             _ => dir.join(&c.path).parent().and_then(|p| p.metadata().ok()).map_or(0, |m| mtime(&m)),
         });
-        *dirs.entry(c.path.rsplit_once('/').map_or("", |x| x.0)).or_default() += 1;
     }
     if nanos == 0 && !head.is_empty() {
         let secs = line(dir, &["show", "-s", "--format=%ct", head]).ok().and_then(|t| t.parse::<u64>().ok());
         nanos = secs.unwrap_or(0) * 1_000_000_000;
     }
-    let mut top: Vec<_> = dirs.into_iter().filter(|d| !d.0.is_empty()).collect();
-    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let top = top.into_iter().take(2).map(|d| d.0.to_string()).collect();
-    Status { files, nanos, top, error: None }
+    Status { files, nanos, error: None }
 }
 
 impl Status {
@@ -584,7 +577,6 @@ pub struct Ref {
     pub name: String,
     pub hash: String,
     pub time: i64,
-    pub subject: String,
     /// 기준 브랜치보다 앞서고 뒤처진 커밋 수
     pub ahead: Option<(u32, u32)>,
 }
@@ -647,7 +639,7 @@ fn branch_name(r: &Ref) -> &str {
 }
 
 pub fn refs(dir: &Path) -> Res<Refs> {
-    const F: &str = "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(creatordate:unix)%1f%(symref)%1f%(contents:subject)%00";
+    const F: &str = "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(creatordate:unix)%1f%(symref)%00";
     let out = text(run(dir, &["for-each-ref", F, "refs/heads", "refs/remotes", "refs/tags"])?);
     let mut r = Refs { refs: parse_refs(&out), ..Default::default() };
     let st = text(run(dir, &["stash", "list", "-z", "--format=%gd%x1f%H%x1f%P%x1f%ct%x1f%gs"]).unwrap_or_default());
@@ -676,8 +668,8 @@ pub fn refs(dir: &Path) -> Res<Refs> {
 pub fn parse_refs(s: &str) -> Vec<Ref> {
     let mut out = vec![];
     for e in s.split('\0').map(|e| e.trim_start_matches(['\n', '\r'])) {
-        let f: Vec<&str> = e.splitn(6, '\x1f').collect();
-        let [name, hash, peeled, time, sym, subject] = f[..] else { continue };
+        let f: Vec<&str> = e.splitn(5, '\x1f').collect();
+        let [name, hash, peeled, time, sym] = f[..] else { continue };
         // origin/HEAD는 다른 브랜치를 가리키기만 한다
         if !sym.is_empty() {
             continue;
@@ -694,7 +686,6 @@ pub fn parse_refs(s: &str) -> Vec<Ref> {
             name: name.into(),
             hash: if peeled.is_empty() { hash } else { peeled }.into(),
             time: time.parse().unwrap_or(0),
-            subject: subject.into(),
             ahead: None,
         });
     }

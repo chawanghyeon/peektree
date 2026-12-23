@@ -21,23 +21,21 @@ fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
         s.sees(&format!("t{i:02}"));
     }
     // 메인 폴더가 맨 위, 방금 고친 워크트리가 바로 아래
-    let main = index(&s, "shop             메인 폴더");
+    let main = index(&s, "▾ 워크트리 61") + 1;
+    assert_eq!(left(&s, main), "shop");
     assert_eq!(index(&s, "t33"), main + 1);
-    let l = row(&s, "t33");
-    assert!(l.contains("app, docs") && l.contains("3개") && l.contains("방금"), "{l}");
-    // 시간이 두 자리여도 파일 수와 붙지 않는다
-    s.app.now = || {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-        t.as_secs() as i64 + 18 * 3600 + 60
-    };
-    s.app.stale = true;
-    s.settle();
-    let l = row(&s, "t33");
-    assert!(l.contains("3개 18시간 전"), "{l}");
+    // 이름만 보여 준다
+    assert_eq!(left(&s, main + 1), "t33");
+    assert_eq!(left(&s, index(&s, "● main")), "● main");
     // 목록을 내려도 메인 폴더는 위에 남는다
     s.buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 160, 40));
     s.wheel(true, 100, true);
-    assert_eq!(index(&s, "shop             메인 폴더"), 4);
+    assert_eq!(left(&s, 4), "shop");
+}
+
+/// 왼쪽 목록의 한 줄
+fn left(s: &Screen, y: usize) -> String {
+    s.lines()[y].chars().take(49).collect::<String>().trim_matches([' ', '❯']).into()
 }
 
 #[test]
@@ -51,7 +49,7 @@ fn b02_edits_within_the_same_second_keep_their_order() {
         f.set_modified(base + std::time::Duration::from_millis(ms)).unwrap();
     }
     let s = Screen::open(&r.root);
-    let at = ["  bb  ", "  cc  ", "  aa  "].map(|n| index(&s, n));
+    let at = ["  bb", "  cc", "  aa"].map(|n| index(&s, n));
     assert!(at.is_sorted(), "{at:?}");
 }
 
@@ -332,7 +330,7 @@ fn b14_15_refs_show_counts_distance_and_folder() {
     s.misses("worktree-agent-1");
     s.click("▸ feat");
     let l = row(&s, "one");
-    assert!(l.contains("●") && l.contains("메인 폴더") && l.contains("2↑"), "{l}");
+    assert!(l.contains("●") && l.contains("2↑") && !l.contains("하나") && !l.contains("둘"), "{l}");
     s.click("▸ 워크트리용");
     s.sees("worktree-agent-1");
     s.click("▸ 태그");
