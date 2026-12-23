@@ -1,5 +1,6 @@
 //! 앱의 상태와 동작. 읽는 일은 뒤에서 하고, 끝나면 그 결과를 받아 상태를 바꾼다.
 
+use crate::clip;
 use crate::diff::{Doc, Line, NONE};
 use crate::edit::Go;
 use crate::git::{self, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Side, Status, Worktree};
@@ -158,6 +159,9 @@ pub struct Grep {
     pub error: Option<String>,
 }
 
+/// 클립보드에 넣는 방법. 터미널에 맡겨야 하면 보낼 글자를 답한다
+pub type Copy = dyn Fn(&str) -> Res<Option<String>> + Send + Sync;
+
 pub enum UseRow {
     File(String, usize),
     /// `place`의 칸은 `text`에서 센다
@@ -291,6 +295,9 @@ pub struct App {
     /// 전체 찾기의 차례. 늘어나면 앞의 찾기는 멈춘다
     turn: Arc<AtomicU64>,
     pub tip: Option<Tip>,
+    pub copy: Arc<Copy>,
+    /// 다음에 그릴 때 터미널에 그대로 보낼 글자
+    pub print: String,
     /// 방금 바뀐 워크트리
     pub fresh: HashMap<PathBuf, Instant>,
     lsp: Arc<Mutex<Option<Lsp>>>,
@@ -377,6 +384,8 @@ impl App {
             grep: None,
             turn: Arc::default(),
             tip: None,
+            copy: Arc::new(clip::copy),
+            print: String::new(),
             fresh: HashMap::new(),
             lsp: Arc::default(),
             stale: true,
@@ -1642,6 +1651,34 @@ impl App {
             v.seek(at);
         }
         self.fill();
+    }
+
+    // 위치 복사
+
+    /// 지금 코드의 줄이 워크트리에서 어디인지. 지난 코드와 라이브러리의 줄에는 없다
+    pub fn place(&self, a: u32, b: u32) -> Option<String> {
+        let v = self.view.as_ref().filter(|v| self.cur.id.live() && !matches!(v.mode, Mode::Outside(_)))?;
+        let p = v.page.as_ref().filter(|p| matches!(p.want, Some((_, Side::Disk { .. }))))?;
+        let sub = if let Id::Submodule(s) = &self.cur.id { format!("{s}/") } else { String::new() };
+        let (a, b) = (a.min(b) + 1, a.max(b) + 1);
+        let end = if a == b { String::new() } else { format!("-{b}") };
+        Some(format!("{sub}{}:{a}{end}", p.path))
+    }
+
+    pub fn copy_place(&mut self, a: u32, b: u32) {
+        let Some(t) = self.place(a, b) else { return };
+        let (copy, text) = (self.copy.clone(), t.clone());
+        self.job(
+            true,
+            move || copy(&text),
+            move |app, r| match r {
+                Ok(p) => {
+                    app.print.extend(p);
+                    app.say(format!("{t} 복사했습니다"));
+                }
+                Err(e) => app.say(format!("복사하지 못했습니다: {e}")),
+            },
+        );
     }
 
     // 정의와 사용하는 곳

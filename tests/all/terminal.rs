@@ -165,6 +165,50 @@ fn pictures_go_to_a_terminal_that_can_draw_them() {
     }
 }
 
+/// 줄 번호를 끌면 운영체제의 프로그램이나 터미널에 위치를 넘긴다.
+/// 진짜 클립보드를 건드리지 않게 이름이 같은 프로그램을 앞에 둔다
+#[cfg(unix)]
+#[test]
+fn a_dragged_place_leaves_the_program() {
+    use base64::Engine;
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new();
+    write(&r.root, "안내.md", "하나\n둘\n셋\n");
+    let d = tempfile::tempdir().unwrap();
+    for name in ["pbcopy", "powershell.exe"] {
+        write(
+            d.path(),
+            name,
+            "#!/bin/sh\necho \"$*\" > \"$0.args\"\ncat > \"$0.txt\"\necho 화면에 나오면 안 되는 말\n",
+        );
+        std::fs::set_permissions(d.path().join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut c = CommandBuilder::new(env!("CARGO_BIN_EXE_peektree"));
+    c.arg(&r.root);
+    c.env("PATH", format!("{}:{}", d.path().display(), std::env::var("PATH").unwrap()));
+    let mut t = Term::start(c);
+    t.wait("Git");
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
+    t.wait("안내.md");
+    t.send("\x1b[<0;12;6M\x1b[<0;12;6m");
+    t.wait("하나");
+    t.send("\x1b[<0;47;2M\x1b[<32;47;3M\x1b[<0;47;4m");
+    t.wait("안내.md:1-3 복사했습니다");
+    let sent = base64::engine::general_purpose::STANDARD.encode("안내.md:1-3");
+    let took = |name: &str| std::fs::read(d.path().join(name)).ok();
+    if cfg!(target_os = "macos") {
+        assert_eq!(took("pbcopy.txt").unwrap(), "안내.md:1-3".as_bytes());
+    } else if let Some(b) = took("powershell.exe.args") {
+        assert!(String::from_utf8(b).unwrap().contains(&sent));
+    } else {
+        assert!(t.out.contains(&format!("\x1b]52;c;{sent}\x07")), "{:?}", t.out);
+    }
+    assert!(!plain(&t.out).contains("안되는말"), "{:?}", t.out);
+    t.send("q");
+    t.wait("\x1b[?1049l");
+    assert!(t.end().success());
+}
+
 /// 코드를 누르고 치면 커서가 보이고 글자가 들어간다. 그동안 q로 끝나지 않는다
 #[test]
 fn typing_goes_into_the_code() {

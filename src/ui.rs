@@ -29,6 +29,12 @@ struct Span {
 }
 
 impl Span {
+    /// 줄 번호가 놓인 칸. 줄바꿈한 뒤의 조각에는 없다
+    fn number(&self) -> Rect {
+        let w = if self.part == 0 { (self.line + 1).to_string().len().max(5) } else { 0 };
+        Rect::new(self.x - GUTTER, self.y, w as u16, 1)
+    }
+
     /// 줄의 위치마다 `style`이 답하는 모양으로 바꾼다
     fn tint(&self, buf: &mut Buffer, t: &Text, style: impl Fn(usize) -> Option<Style>) {
         let mut x = self.x;
@@ -70,6 +76,8 @@ pub struct Ui {
     /// Cmd나 Ctrl을 누르고 있는지
     held: bool,
     drag: bool,
+    /// 줄 번호를 끌고 있으면 연 코드의 번호와, 처음 줄과 지금 줄
+    lines: Option<(u64, u32, u32)>,
     /// 저장하지 않은 글자를 버릴지 묻는 Esc를 방금 눌렀는지
     esc: bool,
     few_colors: bool,
@@ -547,6 +555,7 @@ impl Ui {
             self.hots.push((b, Hot::Bar));
         }
         self.matches(app, buf);
+        self.pulled(app, buf);
         self.link(app, buf);
     }
 
@@ -561,6 +570,14 @@ impl Ui {
                 h.hits.get(i).filter(|hit| **hit <= start + at)?;
                 Some(if i == h.pick { fg(theme::BG).bg(theme::MATCH) } else { bold(theme::MATCH) })
             });
+        }
+    }
+
+    /// 끌고 있는 줄 번호를 밝힌다
+    fn pulled(&self, app: &App, buf: &mut Buffer) {
+        let Some((_, a, b)) = self.lines else { return };
+        for s in self.code.iter().filter(|s| (a.min(b)..=a.max(b)).contains(&s.line) && self.now(app, s)) {
+            buf.set_style(s.number(), fg(theme::STRONG).bg(theme::ON));
         }
     }
 
@@ -623,12 +640,34 @@ impl Ui {
         None
     }
 
+    /// 지금 코드의 조각인지. 나란히 볼 때 왼쪽은 이전 코드다
+    fn now(&self, app: &App, s: &Span) -> bool {
+        let diff = app.view.as_ref().and_then(|v| v.doc()).is_some_and(|d| d.diff);
+        !diff || !app.shape.split() || s.x >= self.body.x + app.shape.half()
+    }
+
+    /// 누른 줄 번호. 복사할 수 있는 지금 코드에만 있다
+    fn number_at(&self, app: &App, at: (u16, u16)) -> Option<u32> {
+        let s = self.code.iter().find(|s| s.number().contains(at.into()) && self.now(app, s))?;
+        app.place(s.line, s.line).map(|_| s.line)
+    }
+
+    /// 줄 번호를 이 높이까지 끈다. 새 코드가 없는 줄이나 코드 밖이면 지나온 마지막 줄까지다
+    fn pull(&mut self, app: &App, y: u16) {
+        let Some((id, a, _)) = self.lines else { return };
+        let mut all = self.code.iter().filter(|s| self.now(app, s));
+        let up = all.clone().rfind(|s| s.y <= y).map(|s| s.line);
+        let down = all.find(|s| s.y >= y).map(|s| s.line);
+        // 위로 끌 때는 아래쪽이 지나온 쪽이다
+        let to = if up.is_none_or(|l| l < a) { down.or(up) } else { up };
+        self.lines = to.map(|b| (id, a, b));
+    }
+
     /// 누른 곳에서 커서가 설 자리. 글자가 없는 오른쪽을 누르면 줄 끝이다
     fn seat(&self, app: &App, (x, y): (u16, u16)) -> Option<(u32, usize)> {
         let s = self.code.iter().find(|s| s.y == y && (s.x - GUTTER..=s.end).contains(&x))?;
         let d = app.view.as_ref()?.doc()?;
-        // 나란히 볼 때 왼쪽은 이전 코드다
-        if d.diff && app.shape.split() && s.x < self.body.x + app.shape.half() {
+        if !self.now(app, s) {
             return None;
         }
         let l = d.b.line(s.line as usize);
@@ -947,7 +986,16 @@ impl Ui {
             MouseEventKind::Down(MouseButton::Right) if held => self.click(app, at),
             MouseEventKind::Down(MouseButton::Middle | MouseButton::Right) => self.back(app),
             MouseEventKind::Drag(MouseButton::Left) if self.drag => self.seek(app, at.1),
-            MouseEventKind::Up(_) => self.drag = false,
+            MouseEventKind::Drag(MouseButton::Left) => self.pull(app, at.1),
+            MouseEventKind::Up(_) => {
+                self.drag = false;
+                self.pull(app, at.1);
+                // 끄는 사이에 다른 것을 열었으면 그 줄이 아니다
+                let id = app.view.as_ref().map(|v| v.id);
+                if let Some((_, a, b)) = self.lines.take().filter(|l| Some(l.0) == id) {
+                    app.copy_place(a, b);
+                }
+            }
             MouseEventKind::ScrollDown => self.wheel(app, at, 3),
             MouseEventKind::ScrollUp => self.wheel(app, at, -3),
             _ => return moved || changed,
@@ -983,6 +1031,7 @@ impl Ui {
     fn click(&mut self, app: &mut App, at: (u16, u16)) {
         app.tip = None;
         self.esc = false;
+        self.lines = None;
         let hot = self.hots.iter().rev().find(|h| h.0.contains(at.into())).map(|h| h.1.clone());
         if app.floating() {
             match hot {
@@ -1008,6 +1057,9 @@ impl Ui {
             Some(Hot::Bar) => {
                 self.drag = true;
                 self.seek(app, at.1);
+            }
+            _ if let Some(l) = self.number_at(app, at) => {
+                self.lines = app.view.as_ref().map(|v| (v.id, l, l));
             }
             _ if self.held => {
                 if let Some((l, c)) = self.code_at(app, at) {

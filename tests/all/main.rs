@@ -4,6 +4,7 @@
 
 mod behaviors;
 mod common;
+mod copy;
 mod edges;
 mod edit;
 mod icons;

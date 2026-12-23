@@ -142,7 +142,7 @@ fn clicking_moves_the_cursor_and_the_edge_belongs_to_the_line() {
         ((x, y), (x, y)),
         // 두 칸짜리 글자는 오른쪽 반을 눌러도 그 글자다
         ((x + 3, y), (x + 2, y)),
-        // 줄 번호를 누르면 줄의 처음이다
+        // 줄 번호와 코드 사이를 누르면 줄의 처음이다
         ((x - 3, y), (x, y)),
         ((x + 60, y + 1), (x + 5, y + 1)),
         ((x + 1, y + 1), (x, y + 1)),

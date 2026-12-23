@@ -11,8 +11,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 pub const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -111,6 +111,8 @@ pub struct Screen {
     pub app: App,
     pub ui: Ui,
     pub rx: Receiver<Msg>,
+    /// 클립보드에 넣은 것. 시험은 진짜 클립보드를 건드리지 않는다
+    pub copied: Arc<Mutex<Vec<String>>>,
     pub buf: Buffer,
     /// 터미널 커서가 놓이는 칸
     pub caret: Option<(u16, u16)>,
@@ -135,8 +137,14 @@ impl Screen {
     /// 아직 아무것도 읽지 않은 화면
     pub fn raw(at: &Path, w: u16, h: u16, how: Option<fn(&Path) -> How>) -> Self {
         let (tx, rx) = channel();
-        let app = App::open(at, tx, how).unwrap();
-        Self { app, ui: Ui::default(), rx, buf: Buffer::empty(Rect::new(0, 0, w, h)), caret: None }
+        let mut app = App::open(at, tx, how).unwrap();
+        let copied = Arc::<Mutex<Vec<String>>>::default();
+        let to = copied.clone();
+        app.copy = Arc::new(move |t| {
+            to.lock().unwrap().push(t.into());
+            Ok(None)
+        });
+        Self { app, ui: Ui::default(), rx, copied, buf: Buffer::empty(Rect::new(0, 0, w, h)), caret: None }
     }
 
     pub fn draw(&mut self) {

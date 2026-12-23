@@ -120,6 +120,7 @@ fn play(
             if let Some(p) = &mut ui.pictures {
                 queue!(term.backend_mut(), crossterm::style::Print(p.take()))?;
             }
+            queue!(term.backend_mut(), crossterm::style::Print(std::mem::take(&mut app.print)))?;
             term.apply_buffer_with_cursor(at.map(Into::into))?;
             queue!(term.backend_mut(), terminal::EndSynchronizedUpdate)?;
             Write::flush(term.backend_mut())?;
