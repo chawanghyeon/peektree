@@ -19,7 +19,7 @@ fn reading() -> (Repo, Screen) {
     write(&r.root, "long.py", &long(200));
     commit(&r.root, "긴 파일");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("long.py");
     (r, s)
 }
@@ -32,22 +32,22 @@ fn resize(s: &mut Screen, w: u16, h: u16) {
 #[test]
 fn keys_move_the_code() {
     let (_r, mut s) = reading();
-    // 코드 칸은 36줄이고, 한 번에 두 줄을 겹쳐 34줄씩 넘긴다
+    // 코드 칸은 38줄이고, 한 번에 두 줄을 겹쳐 36줄씩 넘긴다
     for (key, m, want) in [
         ('j', NONE, 2),
         ('ㅓ', NONE, 3),
         ('k', NONE, 2),
         ('ㅏ', NONE, 1),
-        (' ', NONE, 35),
-        ('d', CTRL, 52),
-        ('ㅇ', CTRL, 69),
-        ('u', CTRL, 52),
-        ('ㅕ', CTRL, 35),
+        (' ', NONE, 37),
+        ('d', CTRL, 55),
+        ('ㅇ', CTRL, 73),
+        ('u', CTRL, 55),
+        ('ㅕ', CTRL, 37),
     ] {
         s.key(KeyCode::Char(key), m);
         assert_eq!(s.first(), want, "{key}");
     }
-    for (key, want) in [(KeyCode::PageUp, 1), (KeyCode::PageDown, 35), (KeyCode::End, 165), (KeyCode::Home, 1)] {
+    for (key, want) in [(KeyCode::PageUp, 1), (KeyCode::PageDown, 37), (KeyCode::End, 163), (KeyCode::Home, 1)] {
         s.key(key, NONE);
         assert_eq!(s.first(), want, "{key:?}");
     }
@@ -138,7 +138,7 @@ fn arrows_fold_folders_and_commits() {
     commit(&r.root, "첫 작업");
     write(&r.root, "src/two.py", "b = 2\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     // 고른 것도 보는 것도 없으면 위에서부터, 거꾸로는 아래에서부터
     s.key(KeyCode::Up, NONE);
     assert!(s.picked().contains("README.md"));
@@ -150,7 +150,7 @@ fn arrows_fold_folders_and_commits() {
     s.sees("a.md");
     s.key(KeyCode::Left, NONE);
     s.misses("a.md");
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.key(KeyCode::Down, NONE);
     s.key(KeyCode::Left, NONE);
     s.sees("▸ src");
@@ -179,7 +179,7 @@ fn the_chosen_line_stays_on_screen() {
         write(&r.root, &format!("f{i:02}.py"), "x = 1\n");
     }
     let mut s = Screen::sized(&r.root, 160, 20, false);
-    s.click("전체 diff");
+    s.menu("diff");
     // 기준과 합계 줄이 위에 고정되어 있다
     // 보고 있는 첫 파일의 다음 파일에서 시작한다
     for i in 1..60 {
@@ -226,7 +226,7 @@ fn finding_by_keyboard() {
     s.sees("찾을 파일 이름을 치세요.");
     s.key(KeyCode::Char('ㅔ'), CTRL);
     s.misses("찾을 파일 이름을 치세요.");
-    s.click("⌕ 파일 찾기");
+    s.click("⌕");
     s.sees("찾을 파일 이름을 치세요.");
     s.key(KeyCode::Esc, NONE);
     s.misses("찾을 파일 이름을 치세요.");
@@ -279,13 +279,13 @@ fn other_events_do_not_redraw() {
 #[test]
 fn the_bar_scrolls_the_code() {
     let (_r, mut s) = reading();
-    // 오른쪽 끝 막대. 코드 칸은 3번째 줄부터 36줄이다
+    // 오른쪽 끝 막대. 코드 칸은 둘째 줄부터 38줄이다
     s.left_click((159, 21));
-    assert_eq!(s.first(), 83);
+    assert_eq!(s.first(), 87);
     let drag = MouseEventKind::Drag(MouseButton::Left);
     s.mouse(drag, (100, 38), NONE);
     s.settle();
-    assert_eq!(s.first(), 165);
+    assert_eq!(s.first(), 163);
     s.mouse(drag, (100, 0), NONE);
     s.settle();
     assert_eq!(s.first(), 1);
@@ -301,12 +301,57 @@ fn a_click_on_nothing_changes_nothing() {
     let seen = s.text();
     let blank = (150, 10);
     // 코드 줄의 오른쪽을 그냥 누르면 커서가 서므로, 코드가 아닌 곳을 누른다
-    s.left_click((150, 1));
+    s.left_click((150, 0));
     s.mouse(LEFT, blank, CTRL);
     s.settle();
-    s.mouse(LEFT, (60, 1), CTRL);
+    s.mouse(LEFT, (60, 0), CTRL);
     s.settle();
     assert_eq!(s.text(), seen);
+}
+
+/// 지금 메뉴를 다시 고르면 목록이 접혀 코드가 넓어지고, 어느 메뉴든 고르면 펼쳐진다
+#[test]
+fn the_current_menu_again_folds_the_list() {
+    let r = Repo::new();
+    git(&r.root, &["switch", "-qc", "work"]);
+    write(&r.root, "README.md", "# 고침\n");
+    write(&r.root, "a.py", "a = 1\n");
+    let mut s = Screen::open(&r.root);
+    s.menu("파일");
+    s.click("▸ docs");
+    s.click("a.py");
+    let (seen, w) = (s.text(), s.app.shape.width);
+    s.menu("파일");
+    assert_eq!(s.app.shape.width, 160 - 7 - 1);
+    s.misses("▾ docs");
+    s.misses("shop ›");
+    s.sees("a = 1");
+    assert_eq!(s.count("미커밋"), Some(2));
+    // 보이지 않는 목록에서는 고르지 않는다
+    let shut = s.text();
+    for k in [KeyCode::Down, KeyCode::Up, KeyCode::Left, KeyCode::Right, KeyCode::Enter] {
+        s.key(k, NONE);
+        assert_eq!(s.text(), shut, "{k:?}");
+    }
+    s.menu("파일");
+    assert_eq!(s.text(), seen);
+    // 숫자 키도 같다
+    s.key(KeyCode::Char('2'), NONE);
+    assert_eq!(s.text(), shut);
+    // 접힌 채 다른 메뉴를 고르면 그 메뉴의 목록이 펼쳐진다
+    s.menu("미커밋");
+    assert_eq!(s.app.shape.width, w);
+    assert_eq!(s.app.tab, Tab::Changes);
+    // 전체 diff에서 파일 하나를 보고 있으면 먼저 전부 보여 준다
+    s.menu("diff");
+    s.click("a.py");
+    s.misses("# 고침");
+    s.menu("diff");
+    s.sees("# 고침");
+    assert_eq!(s.app.shape.width, w);
+    s.menu("diff");
+    assert_eq!(s.app.shape.width, 160 - 7 - 1);
+    s.sees("# 고침");
 }
 
 /// 오른쪽 클릭은 어디서든 하나 뒤로 간다. 떠 있는 창이 있으면 창만 닫는다
@@ -340,7 +385,7 @@ fn a_wide_window_gives_the_room_to_the_code() {
     let mut s = Screen::open(&r.root);
     for w in [140, 235, 400] {
         resize(&mut s, w, 40);
-        assert_eq!(s.app.shape.width, w - 50 - 1);
+        assert_eq!(s.app.shape.width, w - 43 - 1);
     }
 }
 
@@ -350,22 +395,19 @@ fn narrow_windows_keep_working() {
     git(&r.root, &["switch", "-qc", "work"]);
     write(&r.root, "src/app/deep/folder/name/x.py", "x = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("x.py");
     s.sees("src › app › deep › folder › name › x.py");
     resize(&mut s, 100, 20);
-    assert_eq!(s.app.shape.width, 100 - 46 - 1);
+    assert_eq!(s.app.shape.width, 100 - 43 - 1);
     // 좁으면 폴더부터 줄이고 이름은 남긴다
     s.sees("x.py  추가 +1");
     s.misses("name › x.py");
-    // 더 좁으면 반씩 나누고, 메뉴는 개수와 여백을 뺀다
+    // 더 좁으면 반씩 나눈다
     resize(&mut s, 60, 20);
     assert_eq!(s.app.shape.width, 60 - 30 - 1);
-    s.misses("미커밋 1");
-    for t in ["Git", "전체 파일", "전체 diff"] {
-        s.sees(t);
-    }
-    s.click("전체 파일");
+    assert_eq!(s.count("미커밋"), Some(1));
+    s.menu("파일");
     assert_eq!(s.app.tab, Tab::Files);
     resize(&mut s, 30, 7);
     assert_eq!(s.lines()[0], "창을 더 크게 해 주세요");
@@ -414,7 +456,7 @@ fn uses() -> (Repo, Screen) {
     }
     commit(&r.root, "쓰는 곳");
     let mut s = Screen::open(&r.root);
-    for t in ["전체 파일", "▸ src", "▸ app", "util.py"] {
+    for t in ["파일", "▸ src", "▸ app", "util.py"] {
         s.click(t);
     }
     s.jump("named(x)");
@@ -500,9 +542,9 @@ fn what_is_chosen_or_under_the_mouse_is_bright() {
     commit(&r.root, "첫 작업");
     commit(&r.root, "둘째 작업");
     let mut s = Screen::open(&r.root);
-    // 고른 메뉴만 뒤집힌 색이다
-    s.click("전체 파일");
-    assert_eq!(s.color("전체 파일", true), (theme::BG, theme::INK));
+    // 고른 메뉴만 밝다
+    s.menu("파일");
+    assert_eq!(s.color("파일", true), (theme::STRONG, theme::SIDE));
     assert_eq!(s.color("Git", true).0, theme::SOFT);
     // 키보드로 고른 줄
     s.key(KeyCode::Down, NONE);

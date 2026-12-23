@@ -77,18 +77,6 @@ pub fn ago(now: i64, t: i64) -> String {
     }
 }
 
-/// 오른쪽 끝을 맞춘 글자
-fn end(s: &str, w: usize) -> String {
-    format!("{}{s}", " ".repeat(w.saturating_sub(width(s))))
-}
-
-/// 왼쪽을 맞추고, 넘치면 줄인다
-fn pad(s: &str, min: usize, max: usize) -> String {
-    let s = clip(s, max);
-    let n = min.saturating_sub(width(&s));
-    s + &" ".repeat(n)
-}
-
 pub fn kind_style(k: Option<Kind>) -> Style {
     fg(match k {
         Some(Kind::Added) => theme::ADDED,
@@ -180,7 +168,7 @@ impl Tree<'_> {
                 self.out.push(
                     Item::new(Act::Open(Id::Submodule(s.path.clone())))
                         .left(indent(1), Style::new())
-                        .name(pad(&s.path, 15, 40), fg(theme::INK))
+                        .name(s.path.as_str(), fg(theme::INK))
                         .left(format!("  {sub}"), fg(theme::SOFT)),
                 );
             }
@@ -218,7 +206,7 @@ impl Tree<'_> {
 
     fn when(&self, i: Item, files: usize, t: i64) -> Item {
         let i = if files > 0 { i.right(format!("{}개", number(files)), fg(theme::MODIFIED)) } else { i };
-        i.right(end(&ago(self.now, t), 10), fg(theme::SOFT))
+        i.right(format!(" {}", ago(self.now, t)), fg(theme::SOFT))
     }
 
     /// 앞부분이 같은 브랜치가 둘 이상이면 폴더로 묶는다
@@ -468,26 +456,24 @@ fn all(app: &App, pictures: bool) -> Vec<Item> {
         head.left.push(Seg { act: Some(Act::Base(b.clone())), ..seg(format!(" {b} "), style) });
     }
     let mut out = vec![head];
-    let blank = || Item { pin: true, ..Item::default() };
     let list = match &app.cur.all {
         Load::Ok(l) => l,
         Load::Err(e) => {
-            out.extend([blank(), Item::note(e)]);
+            out.push(Item::note(e));
             return out;
         }
         _ => {
-            out.extend([blank(), Item::note("불러오는 중")]);
+            out.push(Item::note("불러오는 중"));
             return out;
         }
     };
     let (a, d) = list.iter().filter_map(|c| c.lines).fold((0, 0), |s, l| (s.0 + l.0 as usize, s.1 + l.1 as usize));
     out.push(
-        blank()
+        Item { pin: true, ..Item::default() }
             .left(format!("  {}개 파일", number(list.len())), fg(theme::SOFT))
             .left(format!(" +{}", number(a)), fg(theme::ADDED))
             .left(format!(" -{}", number(d)), fg(theme::DELETED)),
     );
-    out.push(blank());
     if list.is_empty() {
         out.push(Item::note(format!("{}과 같습니다.", app.against.as_deref().unwrap_or("기준"))));
     }
@@ -534,14 +520,12 @@ fn changes(app: &App, w: usize, pictures: bool) -> Vec<Item> {
             {
                 let sub = format!("{}, {}, {}개 파일", short(h), ago((app.now)(), c.time), number(list.len()));
                 title(&c.subject, &sub, w, bold(theme::STRONG), None, &mut out);
-                out.push(Item::default());
             }
         }
         Id::Stash(h) => {
             if let Some(s) = app.refs.stash.iter().find(|s| s.hash == *h) {
                 let sub = format!("{}, {}, {}개 파일", s.name, ago((app.now)(), s.time), number(list.len()));
                 title(&s.subject, &sub, w, bold(theme::STRONG), None, &mut out);
-                out.push(Item::default());
             }
         }
         _ => {}
@@ -595,7 +579,7 @@ fn commits(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     if list.is_empty() {
         return vec![Item::note(match &app.against {
             Some(b) => format!("{b} 이후의 커밋이 없습니다."),
-            None => "기준으로 삼을 main이나 staging 브랜치가 없습니다.".into(),
+            None => "기준인 main, staging이 없습니다.".into(),
         })];
     }
     let mut out = vec![];
@@ -615,7 +599,6 @@ fn commits(app: &App, w: usize, pictures: bool) -> Vec<Item> {
                 _ => out.push(Item::note("불러오는 중")),
             }
         }
-        out.push(Item::default());
     }
     out
 }

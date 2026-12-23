@@ -135,8 +135,8 @@ fn a_click_works_and_quitting_gives_the_terminal_back() {
     t.keys = false;
     t.wait("Git");
     assert!(!t.out.contains("\x1b[>1u"), "{:?}", t.out);
-    // “전체 파일” 메뉴를 누르고 뗀다
-    t.send("\x1b[<0;11;3M\x1b[<0;11;3m");
+    // “파일” 메뉴를 누르고 뗀다
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
     t.wait("README.md");
     t.send("q");
     t.wait("\x1b[?1049l");
@@ -153,7 +153,7 @@ fn pictures_go_to_a_terminal_that_can_draw_them() {
         let mut t = Term::open(&r.root);
         t.kinds = kinds;
         t.wait("Git");
-        t.send("\x1b[<0;11;3M\x1b[<0;11;3m");
+        t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
         t.wait("README.md");
         // 두 칸의 크기에 맞춘다
         assert_eq!(t.out.contains("\x1bP0;1q\"1;1;24;30"), drawn, "{:?}", t.out);
@@ -170,12 +170,12 @@ fn typing_goes_into_the_code() {
     let r = Repo::new();
     let mut t = Term::open(&r.root);
     t.wait("Git");
-    t.send("\x1b[<0;11;3M\x1b[<0;11;3m");
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
     t.wait("README.md");
-    t.send("\x1b[<0;6;8M\x1b[<0;6;8m");
+    t.send("\x1b[<0;12;5M\x1b[<0;12;5m");
     t.wait("# shop");
     t.caret(false);
-    t.send("\x1b[<0;150;4M\x1b[<0;150;4m");
+    t.send("\x1b[<0;150;2M\x1b[<0;150;2m");
     t.wait("고치는 중");
     t.caret(true);
     t.typed("q한");

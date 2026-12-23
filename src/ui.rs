@@ -9,7 +9,7 @@ use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, width};
 use crate::theme::{self, bold, fg};
-use crate::view::{GUTTER, Mode, Piece, Shape, Slot};
+use crate::view::{GUTTER, Mode, Piece, Shape, Slot, View};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -32,10 +32,17 @@ struct Span {
 /// 그림을 놓을 칸이라는 표시. 다른 것이 덮어 그리면 사라진다
 const SPOT: &str = "\u{f0000}";
 
+/// 메뉴의 폭. 왼쪽 한 칸은 지금 메뉴라는 표시다
+pub const MENU: u16 = 7;
+/// 목록의 폭. 좁은 창에서는 메뉴와 합쳐 반을 넘지 않는다
+const LIST: u16 = 36;
+
 #[derive(Default)]
 pub struct Ui {
     items: Vec<Item>,
     wide: u16,
+    /// 목록을 접고 메뉴만 남겼는지
+    shut: bool,
     hots: Vec<(Rect, Hot)>,
     code: Vec<Span>,
     side: Rect,
@@ -107,16 +114,16 @@ impl Ui {
             put(buf, a.x, a.y, a.right(), "창을 더 크게 해 주세요", fg(theme::SOFT));
             return None;
         }
-        let w = match a.width {
-            140.. => 50,
-            92.. => 46,
-            _ => a.width / 2,
-        };
-        self.side = Rect::new(a.x, a.y, w, a.height - 1);
-        self.list = Rect::new(a.x, a.y + 4, w, a.height - 5);
-        self.body = Rect::new(a.x + w, a.y + 3, a.width - w, a.height - 4);
+        let w = if self.shut { 0 } else { LIST.min(a.width / 2 - MENU) };
+        let left = a.x + MENU;
+        self.side = Rect::new(left, a.y, w, a.height - 1);
+        self.list = Rect::new(left, a.y + 1, w, a.height - 2);
+        self.body = Rect::new(left + w, a.y + 1, a.width - MENU - w, a.height - 2);
         paint(buf, self.side, theme::SIDE);
-        self.head(app, buf);
+        self.menu(app, buf);
+        if !self.shut {
+            self.head(app, buf);
+        }
         self.list(app, buf);
         self.title(app, buf);
         self.code(app, buf);
@@ -150,63 +157,79 @@ impl Ui {
         self.popup.is_none() && self.mouse.is_some_and(|m| r.contains(m.into()))
     }
 
+    /// 왼쪽 끝에 메뉴를 세로로 놓고, 이름 아래에 개수를 둔다
+    fn menu(&mut self, app: &App, buf: &mut Buffer) {
+        let a = buf.area;
+        paint(buf, Rect::new(a.x, a.y, MENU, a.height - 1), theme::HEAD_BG);
+        let mut y = a.y;
+        for t in app.tabs() {
+            let (name, n) = match (t, &app.cur.id) {
+                (Tab::Git, _) => ("Git", None),
+                (Tab::Files, _) => ("파일", None),
+                (Tab::All, _) => ("diff", None),
+                (Tab::Changes, Id::Stash(_)) => ("변경", app.cur.changes.ok().map(Vec::len)),
+                (Tab::Changes, Id::Commit(_)) => ("변경", None),
+                (Tab::Changes, _) => ("미커밋", app.cur.changes.ok().map(Vec::len)),
+                (Tab::Commits, _) => ("커밋", app.cur.commits.ok().map(Vec::len)),
+            };
+            let r = Rect::new(a.x, y, MENU, 1 + u16::from(n.is_some())).intersection(buf.area);
+            let on = t == app.tab;
+            let style = if on {
+                bold(theme::STRONG)
+            } else if self.over(r) {
+                fg(theme::STRONG)
+            } else {
+                fg(theme::SOFT)
+            };
+            if on {
+                paint(buf, r, theme::SIDE);
+                for y in r.top()..r.bottom() {
+                    glyph(buf, r.x, y, "▌", 1, fg(theme::POINTER));
+                }
+            }
+            put(buf, r.x + 1, y, r.right(), name, style);
+            if let Some(n) = n {
+                put(buf, r.x + 1, y + 1, r.right(), &number(n), fg(if on { theme::INK } else { theme::DIM }));
+            }
+            self.hots.push((r, Hot::Tab(t)));
+            y += r.height;
+        }
+    }
+
+    /// 메뉴를 고른다. 지금 메뉴를 다시 고르면 목록을 접고, 접혀 있으면 펼친다
+    fn choose(&mut self, app: &mut App, t: Tab) {
+        let one = t == Tab::All && !app.view.as_ref().is_some_and(View::all);
+        if t != app.tab || one && !self.shut {
+            // 전체 diff에서 파일 하나를 보고 있으면 먼저 전부 보여 준다
+            app.set_tab(t);
+            self.shut &= t != app.tab;
+        } else {
+            self.shut = !self.shut;
+        }
+    }
+
     fn head(&mut self, app: &App, buf: &mut Buffer) {
-        let (r, y) = (self.side, self.side.y + 1);
-        let find = "⌕ 파일 찾기";
-        let fx = r.right() - 2 - width(find) as u16;
+        let (r, y) = (self.side, self.side.y);
+        let fr = Rect::new(r.right() - 2, y, 1, 1);
         let now = match &app.cur.id {
             Id::Tree(p) if app.trees.iter().any(|t| t.main && t.path == *p) => "메인 폴더",
             _ => &app.cur.name,
         };
-        let x = put(buf, r.x + 2, y, fx, &app.repo.name, bold(theme::STRONG));
-        let x = put(buf, x, y, fx, " › ", fg(theme::SOFT));
-        put(buf, x, y, fx - 1, &clip(now, (fx - 1).saturating_sub(x) as usize), bold(theme::POINTER));
-        let fr = Rect::new(fx, y, width(find) as u16, 1);
-        put(buf, fx, y, r.right(), find, fg(if self.over(fr) { theme::STRONG } else { theme::SOFT }));
+        let end = fr.x - 1;
+        let x = put(buf, r.x + 1, y, end, &app.repo.name, bold(theme::STRONG));
+        let x = put(buf, x, y, end, " › ", fg(theme::SOFT));
+        put(buf, x, y, end, &clip(now, end.saturating_sub(x) as usize), bold(theme::POINTER));
+        put(buf, fr.x, y, r.right(), "⌕", fg(if self.over(fr) { theme::STRONG } else { theme::SOFT }));
         self.hots.push((fr, Hot::Find));
-
-        let tabs: Vec<(Tab, &str, Option<usize>)> = app
-            .tabs()
-            .into_iter()
-            .map(|t| match (t, &app.cur.id) {
-                (Tab::Git, _) => (t, "Git", None),
-                (Tab::Files, _) => (t, "전체 파일", None),
-                (Tab::All, _) => (t, "전체 diff", None),
-                (Tab::Changes, Id::Stash(_)) => (t, "넣어 둔 변경", app.cur.changes.ok().map(Vec::len)),
-                (Tab::Changes, Id::Commit(_)) => (t, app.cur.name.as_str(), None),
-                (Tab::Changes, _) => (t, "미커밋", app.cur.changes.ok().map(Vec::len)),
-                (Tab::Commits, _) => (t, "커밋", app.cur.commits.ok().map(Vec::len)),
-            })
-            .collect();
-        let label = |t: &(Tab, &str, Option<usize>), n: bool| match t.2.filter(|_| n) {
-            Some(c) => format!("{} {}", t.1, number(c)),
-            None => t.1.to_string(),
-        };
-        // 자리가 모자라면 여백을 줄이고, 그래도 모자라면 개수를 뺀다
-        let need = |pad: usize, n: bool| tabs.iter().map(|t| width(&label(t, n)) + pad * 2).sum::<usize>() + 2;
-        let room = r.width as usize;
-        let (pad, n) = if need(1, true) <= room { (1, true) } else { (usize::from(need(1, false) <= room), false) };
-        let mut x = r.x + 1;
-        for t in &tabs {
-            let s = format!("{0}{1}{0}", " ".repeat(pad), label(t, n));
-            let hot = Rect::new(x, y + 1, width(&s) as u16, 1);
-            let style = if t.0 == app.tab {
-                bold(theme::BG).bg(theme::INK)
-            } else if self.over(hot) {
-                fg(theme::STRONG).bg(theme::ON)
-            } else {
-                fg(theme::SOFT)
-            };
-            x = put(buf, x, y + 1, r.right(), &s, style);
-            self.hots.push((hot, Hot::Tab(t.0)));
-            if pad == 0 {
-                x += 1;
-            }
-        }
     }
 
     fn list(&mut self, app: &mut App, buf: &mut Buffer) {
         let r = self.list;
+        if self.shut {
+            // 펼칠 때 목록을 새로 만든다
+            (app.stale, self.wide) = (false, 0);
+            return;
+        }
         if app.stale || self.wide != r.width {
             self.items = side::items(app, r.width as usize, self.pictures.is_some());
             self.wide = r.width;
@@ -334,7 +357,7 @@ impl Ui {
     }
 
     fn title(&mut self, app: &App, buf: &mut Buffer) {
-        let (y, end) = (self.body.y - 2, self.body.right() - 1);
+        let (y, end) = (self.body.y - 1, self.body.right() - 1);
         let x = self.body.x + 2;
         let back = Rect::new(x, y, 6, 1);
         let on = app.can_back();
@@ -842,7 +865,7 @@ impl Ui {
             f.top = step(f.top);
         } else if let Some(u) = &mut app.uses {
             u.top = step(u.top);
-        } else if self.side.contains(at.into()) {
+        } else if at.0 < self.body.x {
             let t = app.tops.entry(app.tab).or_default();
             *t = step(*t);
         } else {
@@ -864,7 +887,7 @@ impl Ui {
             return;
         }
         match hot {
-            Some(Hot::Tab(t)) => app.set_tab(t),
+            Some(Hot::Tab(t)) => self.choose(app, t),
             Some(Hot::Find) => app.start_find(),
             Some(Hot::Back) => app.go_back(),
             Some(Hot::Act(a)) => {
@@ -960,15 +983,17 @@ impl Ui {
             KeyCode::Backspace => app.go_back(),
             KeyCode::Char(c @ '1'..='5') => {
                 if let Some(t) = app.tabs().get(c as usize - '1' as usize) {
-                    app.set_tab(*t);
+                    self.choose(app, *t);
                 }
             }
             KeyCode::Tab | KeyCode::BackTab => {
                 let t = app.tabs();
                 let i = t.iter().position(|t| *t == app.tab).unwrap_or(0);
                 let n = if k.code == KeyCode::Tab { i + 1 } else { i + t.len() - 1 };
-                app.set_tab(t[n % t.len()]);
+                self.choose(app, t[n % t.len()]);
             }
+            // 접힌 목록에서는 고를 것이 보이지 않는다
+            KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Left | KeyCode::Right if self.shut => {}
             KeyCode::Up => self.step(app, -1),
             KeyCode::Down => self.step(app, 1),
             KeyCode::Enter => {

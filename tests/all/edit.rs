@@ -10,7 +10,7 @@ fn opened(name: &str, src: &str) -> (Repo, Screen) {
     let r = Repo::new();
     write(&r.root, name, src);
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click(name);
     (r, s)
 }
@@ -128,7 +128,7 @@ fn a_cursor_stands_only_in_the_present_file() {
     s.click("  old");
     s.click("README.md");
     assert!(!tried(&mut s, "# 고침"));
-    s.click("커밋 ");
+    s.menu("커밋");
     s.click("둘째");
     s.click("README.md");
     assert!(!tried(&mut s, "# 고침"));
@@ -201,7 +201,7 @@ fn typing_scrolls_to_the_cursor() {
     assert_eq!(s.app.view.as_ref().unwrap().edit.unwrap().line, 2 + page * 2);
     assert!(s.caret.is_some());
     press(&mut s, &[KeyCode::PageUp; 9]);
-    assert_eq!((s.first(), s.caret.unwrap().1), (1, 3));
+    assert_eq!((s.first(), s.caret.unwrap().1), (1, 1));
     press(&mut s, &[KeyCode::PageDown; 20]);
     assert!(s.caret.is_some());
     s.sees("v300 = 300");
@@ -250,17 +250,17 @@ fn the_page_moves_only_when_the_cursor_leaves_it() {
     let (_r, mut s) = opened("a.py", &long(300));
     s.wheel(false, 30, true);
     let top = s.first();
-    let last = 3 + s.app.shape.height - 1;
-    for y in [3, 15, last] {
+    let last = s.app.shape.height;
+    for y in [1, 15, last] {
         s.left_click((150, y));
         s.typed("0");
         assert_eq!((s.first(), s.caret.unwrap().1), (top, y));
     }
     press(&mut s, &[KeyCode::Down]);
     assert_eq!((s.first(), s.caret.unwrap().1), (top + 1, last));
-    s.left_click((150, 3));
+    s.left_click((150, 1));
     press(&mut s, &[KeyCode::Up]);
-    assert_eq!((s.first(), s.caret.unwrap().1), (top, 3));
+    assert_eq!((s.first(), s.caret.unwrap().1), (top, 1));
 }
 
 /// 코드를 누르면 키보드로 고르던 목록의 줄은 풀린다
@@ -273,7 +273,7 @@ fn a_cursor_takes_the_keyboard_from_the_list() {
     assert!(s.app.cursor.is_some());
     s.left_click(after(&s, "# shop"));
     assert_eq!(s.app.cursor, None);
-    let picked: Vec<_> = s.lines().into_iter().filter(|l| l.starts_with('❯')).collect();
+    let picked: Vec<_> = s.lines().into_iter().filter(|l| l.contains('❯')).collect();
     assert!(picked.len() == 1 && picked[0].contains("README.md"), "{}", s.text());
     s.sees("고치는 중");
 }
@@ -334,7 +334,7 @@ fn the_marked_line_goes_away_when_edited() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ src");
     s.click("▸ app");
     s.click("main.py");
@@ -468,9 +468,9 @@ fn again(r: &Repo, s: &mut Screen) {
 fn b26_ctrl_s_saves() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("README.md");
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.left_click(after(&s, "# shop"));
     s.misses("저장 안 함");
     s.typed("0");
@@ -481,7 +481,7 @@ fn b26_ctrl_s_saves() {
     assert_eq!(read(&r, "README.md"), "# shop0\n");
     s.misses("저장 안 함");
     s.sees("저장했습니다");
-    s.sees("미커밋 1");
+    assert_eq!(s.count("미커밋"), Some(1), "{}", s.text());
     assert_eq!(s.caret, at, "저장한 뒤 이어서 칠 수 있다");
     s.typed("1");
     save(&mut s);
@@ -517,7 +517,7 @@ fn b27_only_the_typed_letters_change_on_disk() {
     }
     commit(&r.root, "Windows 줄 끝");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("crlf.py");
     s.left_click(after(&s, "b = 2"));
     s.typed("0");
@@ -553,7 +553,7 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
     write(&r.root, "b.py", "b = 1\n");
     r.tree("aa");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("README.md");
     s.click("a.py");
     s.left_click(after(&s, "x = f()"));
@@ -567,7 +567,7 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
         ("다른 파일", |s| s.click("b.py")),
         ("뒤로", |s| s.click_right("뒤로")),
         ("Alt+←", |s| s.key(KeyCode::Left, KeyModifiers::ALT)),
-        ("전체 diff", |s| s.click("전체 diff")),
+        ("diff", |s| s.menu("diff")),
         ("정의", |s| s.jump("f()0")),
         ("사용하는 곳", |s| {
             s.jump("f():");
@@ -581,16 +581,15 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
         }),
         ("끝내기", |s| s.key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
         ("다른 워크트리", |s| {
-            s.click("Git");
+            s.menu("Git");
             s.click("aa");
         }),
         ("브랜치", |s| {
-            s.click("Git");
+            s.menu("Git");
             s.click("  main");
         }),
         ("커밋", |s| {
-            let (x, y) = s.at("  커밋 1", true).unwrap();
-            s.left_click((x + 3, y));
+            s.menu_of("커밋", 1);
             s.click("작업");
             s.click("a.py");
         }),
@@ -605,7 +604,7 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
         s.key(KeyCode::F(1), NONE);
         s.misses(UNSAVED);
         if s.app.tab != tab {
-            s.click("전체 파일");
+            s.menu("파일");
         }
     }
     // Esc 한 번은 묻기만 하고, 다른 것을 하면 처음부터 다시 센다
@@ -694,7 +693,7 @@ fn a_failed_save_keeps_the_letters() {
     let r = Repo::new();
     write(&r.root, "d/a.py", "x = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ d ");
     s.click("a.py");
     s.left_click(after(&s, "x = 1"));
@@ -743,7 +742,7 @@ fn b30_the_present_side_of_a_diff_opens_the_whole_file() {
     commit(&r.root, "긴 파일");
     write(&r.root, "a.py", &long(200).replace("v50 = 50\n", "v50 = 5\n").replace("v70 = 70\n", ""));
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("a.py");
     let before = s.text();
     // 왼쪽의 이전 코드는 그대로인 줄도 고칠 수 없다
@@ -761,7 +760,7 @@ fn b30_the_present_side_of_a_diff_opens_the_whole_file() {
     assert_eq!((s.caret, new.1), (Some(new), old.1));
     s.misses("바뀌지 않은");
     s.sees("v60 = 60");
-    assert!(s.lines().iter().any(|l| l.starts_with('❯') && l.contains("a.py")), "{}", s.text());
+    assert!(s.lines().iter().any(|l| l.contains('❯') && l.contains("a.py")), "{}", s.text());
     s.typed("5");
     save(&mut s);
     assert_eq!(read(&r, "a.py").lines().nth(49), Some("v50 = 55"));
@@ -770,12 +769,12 @@ fn b30_the_present_side_of_a_diff_opens_the_whole_file() {
     s.sees("v50 = 55");
     assert_eq!(s.caret, None);
     // 전체 diff에서도 같다
-    s.click("전체 diff");
+    s.menu("diff");
     let at = s.at("v2 = 2", false).unwrap();
     s.left_click(at);
     s.sees("고치는 중");
-    assert_eq!(s.caret.map(|c| c.1), Some(3 + 1), "첫 줄 위로는 더 내려가지 않는다");
-    assert!(s.lines().iter().any(|l| l.starts_with('❯') && l.contains("a.py")), "{}", s.text());
+    assert_eq!(s.caret.map(|c| c.1), Some(1 + 1), "첫 줄 위로는 더 내려가지 않는다");
+    assert!(s.lines().iter().any(|l| l.contains('❯') && l.contains("a.py")), "{}", s.text());
     // 전체 diff의 목록이 옆에 있어도 저장하지 않은 글자는 지킨다
     s.key(KeyCode::End, NONE);
     s.typed("2");
@@ -796,7 +795,7 @@ fn a_diff_opens_the_file_as_it_is_now() {
     let r = Repo::new();
     write(&r.root, "README.md", "# 지금\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("README.md");
     write(&r.root, "README.md", "머리\n# 지금\n끝\n");
     s.left_click(after(&s, "# 지금"));
@@ -812,7 +811,7 @@ fn a_narrow_diff_opens_from_any_present_line() {
     let mut s = Screen::open(&r.root);
     s.buf.resize(ratatui::layout::Rect::new(0, 0, 100, 20));
     s.settle();
-    s.click("미커밋");
+    s.menu("미커밋");
     s.click("README.md");
     s.left_click(s.at("# shop", false).unwrap());
     assert_eq!(s.caret, None);
@@ -836,11 +835,11 @@ fn b31_some_files_cannot_be_edited() {
         ("link.md", "README.md", "다른 파일을 가리키는 링크라서 고칠 수 없습니다"),
     ];
     let mut s = Screen::open(&r.root);
-    for tab in ["전체 파일", "미커밋 "] {
-        s.click(tab);
+    for tab in ["파일", "미커밋"] {
+        s.menu(tab);
         for (name, t, why) in names {
             s.click(name);
-            let y = s.code().iter().skip(3).position(|l| l.contains(t)).unwrap() + 3;
+            let y = s.code().iter().skip(1).position(|l| l.contains(t)).unwrap() + 1;
             s.left_click((158, y as u16));
             s.sees(why);
             assert!(!s.app.editing());
@@ -850,7 +849,7 @@ fn b31_some_files_cannot_be_edited() {
     #[cfg(unix)]
     assert_eq!(std::fs::read_link(r.root.join("link.md")).unwrap().to_str(), Some("README.md"));
     assert_eq!(std::fs::read(r.root.join("bad.txt")).unwrap(), b"ab\xff\xfecd\n");
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("empty.txt");
     s.left_click(s.at("빈 파일입니다.", false).unwrap());
     assert!(!s.app.editing());
@@ -875,14 +874,14 @@ fn past_code_cannot_be_edited() {
     write(&r.root, "a.py", "import os\nx = os.getcwd()\n");
     commit(&r.root, "작업");
     let mut s = Screen::open(&r.root);
-    s.click("커밋 1");
+    s.menu_of("커밋", 1);
     s.click("작업");
     s.click("a.py");
     let before = s.text();
     s.left_click(s.at("getcwd", false).unwrap());
     assert_eq!((s.text(), s.app.editing()), (before, false));
     need_ty();
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("a.py");
     s.jump("getcwd");
     s.sees("표준 라이브러리");
@@ -901,12 +900,12 @@ fn a_submodule_file_can_be_saved() {
     s.click("▸ 서브모듈");
     s.click("libs/kit");
     s.click("README.md");
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.left_click(after(&s, "# shop"));
     s.typed("0");
     save(&mut s);
     assert_eq!(read(&r, "libs/kit/README.md"), "# shop0\n");
-    s.sees("미커밋 1");
+    assert_eq!(s.count("미커밋"), Some(1), "{}", s.text());
     assert!(s.app.editing());
 }
 
@@ -974,13 +973,13 @@ fn saving_the_committed_text_removes_the_change() {
     let r = Repo::new();
     write(&r.root, "README.md", "# shop!\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("README.md");
     let at = s.at("# shop!", false).unwrap();
     s.left_click((158, at.1));
     press(&mut s, &[KeyCode::Backspace]);
     save(&mut s);
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.sees("저장했습니다");
     s.click_right("뒤로");
     s.sees("이 파일에는 이제 커밋하지 않은 변경이 없습니다.");
@@ -1088,10 +1087,10 @@ fn a_file_opened_from_a_diff_keeps_its_mark() {
     commit(&r.root, "BOM");
     write(&r.root, "a.py", &old.replace("v200 = 200", "v200 = 2"));
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("a.py");
     s.left_click((158, s.at("v200 = 2", false).unwrap().1));
-    assert_eq!(s.caret.unwrap().1, 3 + s.app.shape.height - 2, "마지막 줄바꿈 뒤의 빈 줄이 맨 아래다");
+    assert_eq!(s.caret.unwrap().1, 1 + s.app.shape.height - 2, "마지막 줄바꿈 뒤의 빈 줄이 맨 아래다");
     s.typed("0");
     save(&mut s);
     s.sees("저장했습니다");

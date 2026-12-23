@@ -954,12 +954,12 @@ impl App {
         }
         let (tips, head, rev) = (self.tips(), self.cur.head.clone(), self.cur.rev.clone());
         if tips.is_empty() {
-            self.cur.all = Load::Err("기준으로 삼을 main이나 staging 브랜치가 없습니다.".into());
+            self.cur.all = Load::Err("기준인 main, staging이 없습니다.".into());
             return self.sync();
         }
         self.fetch(
             move |d| {
-                let from = git::merge_base(d, &tips, &head).ok_or("기준 브랜치와 이어진 커밋이 없습니다.")?;
+                let from = git::merge_base(d, &tips, &head).ok_or("기준과 이어진 커밋이 없습니다.")?;
                 git::diff(d, &from, rev.as_deref())
             },
             move |app, r| {

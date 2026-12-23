@@ -12,7 +12,7 @@ use ratatui::style::{Color, Modifier};
 fn without_pictures_colors_tell_the_kinds_apart() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["전체 파일", "▸ src", "▸ app"] {
+    for t in ["파일", "▸ src", "▸ app"] {
         s.click(t);
     }
     assert!(row(&s, "README.md").contains("  ■ README.md"), "{}", s.text());
@@ -32,7 +32,7 @@ fn drawn(at: &std::path::Path, said: &[u8]) -> Screen {
     let mut s = Screen::raw(at, 160, 40, None);
     s.ui.pictures = Pictures::new(said, None);
     s.settle();
-    s.click("전체 파일");
+    s.menu("파일");
     s
 }
 
@@ -75,7 +75,7 @@ fn a_picture_that_leaves_is_wiped() {
     let old = s.buf.clone();
     s.draw();
     assert_eq!(sent(&old, &s.buf), [], "그대로인 그림은 다시 보내지 않는다");
-    s.click("Git");
+    s.menu("Git");
     let sent = sent(&old, &s.buf);
     assert!(sent.contains(&(x, y)) && sent.contains(&(x + 1, y)), "{sent:?}");
     assert!(!s.buf.content.iter().any(|c| c.symbol().contains("\x1bP")));
@@ -114,7 +114,7 @@ fn kitty_pictures_are_sent_once() {
     let Color::Rgb(r, g, b) = id else { panic!("{id:?}") };
     let id = u32::from_be_bytes([0, r, g, b]);
     assert_eq!(out.matches(&format!("a=T,U=1,q=2,i={id},")).count(), 1, "{out:?}");
-    s.click("Git");
-    s.click("전체 파일");
+    s.menu("Git");
+    s.menu("파일");
     assert_eq!(s.ui.pictures.as_mut().unwrap().take(), "");
 }

@@ -30,12 +30,12 @@ fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
     // 목록을 내려도 메인 폴더는 위에 남는다
     s.buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 160, 40));
     s.wheel(true, 100, true);
-    assert_eq!(left(&s, 4), "shop");
+    assert_eq!(left(&s, 1), "shop");
 }
 
 /// 왼쪽 목록의 한 줄
 fn left(s: &Screen, y: usize) -> String {
-    s.lines()[y].chars().take(49).collect::<String>().trim_matches([' ', '❯']).into()
+    s.list()[y - 1].trim_matches([' ', '❯']).into()
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn b04_uncommitted_changes_show_their_kind_and_new_files() {
     std::fs::remove_file(t.join("README.md")).unwrap();
     git(&t, &["mv", "docs/a.md", "docs/c.md"]);
     let mut s = Screen::open(&t);
-    s.click("미커밋 4");
+    s.menu_of("미커밋", 4);
     for (name, count, k, color) in [
         ("util.py", "+1 -1", "M", theme::MODIFIED),
         ("fresh.py", "+2", "A", theme::ADDED),
@@ -93,8 +93,8 @@ fn b05_commits_since_the_base_open_one_by_one() {
     commit(&r.root, "둘째 작업");
     write(&r.root, "src/three.py", "c = 3\n");
     let mut s = Screen::open(&r.root);
-    s.sees("미커밋 1");
-    s.click("커밋 2");
+    assert_eq!(s.count("미커밋"), Some(1), "{}", s.text());
+    s.menu_of("커밋", 2);
     assert!(index(&s, "둘째 작업") < index(&s, "첫 작업"));
     s.misses("처음");
     s.click("첫 작업");
@@ -117,7 +117,7 @@ fn b06_23_changes_sit_side_by_side_with_syntax_colors() {
     let wide = "z".repeat(150);
     write(&r.root, "src/x.py", &old.replace("v15 = 15\n", &format!("def v15():\n    return \"{wide}\"\n")));
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("x.py");
     s.sees("바뀌지 않은 11줄");
     // 이전 15번 줄과 바뀐 15번 줄이 같은 높이에 있다
@@ -152,7 +152,7 @@ fn b07_21_files_open_first_and_unchanged_files_can_be_read() {
     s.sees("def named(x):");
     s.misses("later.py");
     // 폴더에 꺼내지 않은 브랜치
-    s.click("Git");
+    s.menu("Git");
     s.click("old");
     assert_eq!(s.app.tab, Tab::Files);
     s.misses("미커밋");
@@ -197,23 +197,23 @@ fn b09_edits_appear_and_the_reading_place_stays() {
     let t = r.tree("a");
     write(&t, "src/long.py", &long(200));
     let mut s = Screen::sized(&t, 160, 40, true);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ src");
     s.click("long.py");
     s.wheel(false, 30, true);
-    let top = s.lines()[3].clone();
+    let top = s.lines()[1].clone();
     assert!(top.contains("v91 = 91"), "{top}");
     // 읽던 줄 위에 줄이 더해져도 같은 줄이 같은 높이에 있다
     write(&t, "src/long.py", &format!("new = 0\n{}", long(200)));
-    until(&mut s, "고친 파일", |s| s.lines()[3].contains("  92   v91 = 91"));
+    until(&mut s, "고친 파일", |s| s.lines()[1].contains("  92   v91 = 91"));
     write(&t, "src/added.py", "q = 1\n");
-    until(&mut s, "새 파일", |s| s.text().contains("added.py") && s.text().contains("미커밋 2"));
+    until(&mut s, "새 파일", |s| s.text().contains("added.py") && s.count("미커밋") == Some(2));
     // 새 워크트리와 새 커밋
-    s.click("Git");
+    s.menu("Git");
     r.tree("born");
     until(&mut s, "새 워크트리", |s| s.text().contains("born") && s.text().contains("워크트리 3"));
     commit(&t, "에이전트의 커밋");
-    until(&mut s, "커밋", |s| s.text().contains("미커밋 0") && s.text().contains("커밋 1"));
+    until(&mut s, "커밋", |s| s.count("미커밋") == Some(0) && s.count("커밋") == Some(1));
     git(&r.root, &["worktree", "remove", "wt/born"]);
     until(&mut s, "지운 워크트리", |s| s.text().contains("워크트리 2"));
 }
@@ -227,7 +227,7 @@ fn b10_24_names_lead_to_definitions_and_uses_and_back() {
     write(&r.root, "src/app/user.py", &format!("from app.util import named\n{}print(named(1))\n", long(80)));
     commit(&r.root, "x");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ src");
     s.click("▸ app");
     s.click("user.py");
@@ -270,7 +270,7 @@ fn b11_13_packages_come_from_the_main_folder_and_missing_names_are_told() {
     commit(&r.root, "x");
     let t = r.tree("a");
     let mut s = Screen::open(&t);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ src");
     s.click("▸ app");
     s.click("ext.py");
@@ -288,7 +288,7 @@ fn b12_removed_lines_and_past_commits_do_not_jump() {
     let r = Repo::new();
     write(&r.root, "src/app/main.py", "from app.util import named\n\n\ndef go(a):\n    return other(a)\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("main.py");
     let seen = s.text();
     s.jump("named(a)");
@@ -336,18 +336,18 @@ fn b14_15_refs_show_counts_distance_and_folder() {
     s.click("▸ 태그");
     s.click("v1");
     s.sees("shop › v1");
-    s.sees("전체 파일");
-    s.click("Git");
+    s.sees("파일");
+    s.menu("Git");
     s.click("▸ 서브모듈");
     s.click("libs/kit");
     s.sees("shop › libs/kit");
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.click("README.md");
     s.sees("# shop");
     // 고르기만 하고 브랜치를 바꾸지 않는다
-    s.click("Git");
+    s.menu("Git");
     s.click("  two");
-    s.click("커밋");
+    s.menu("커밋");
     s.sees("main 이후의 커밋이 없습니다.");
     assert_eq!(git(&r.root, &["branch", "--show-current"]), "feat/one");
 }
@@ -362,8 +362,8 @@ fn b16_stash_shows_its_changes_with_new_files() {
     s.click("▸ stash");
     assert!(row(&s, "나중에 볼 것").contains("2개"));
     s.click("나중에 볼 것");
-    s.sees("넣어 둔 변경 2");
-    s.misses("전체 파일");
+    assert_eq!(s.count("변경"), Some(2), "{}", s.text());
+    assert_eq!(s.app.tabs(), [Tab::Git, Tab::Changes]);
     s.sees("n = 1");
     s.click("README.md");
     s.sees("# 고침");
@@ -404,7 +404,7 @@ fn b19_changed_files_fold_by_folder() {
     write(&r.root, "docs/guide/x/two.md", "2\n");
     write(&r.root, "src/app/three.py", "3\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 3");
+    s.menu_of("미커밋", 3);
     assert!(row(&s, "▾ docs/guide/x").contains('2'));
     s.click("▾ docs/guide/x");
     s.misses("one.md");
@@ -419,16 +419,16 @@ fn b20_visiting_git_keeps_the_code_and_the_list() {
         write(&r.root, &format!("many/f{i:02}.py"), &long(100));
     }
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ many");
-    s.wheel(true, 10, true);
+    s.wheel(true, 8, true);
     s.click("f40.py");
     s.wheel(false, 5, true);
     let seen = s.text();
-    s.click("Git");
+    s.menu("Git");
     s.sees("shop › 메인 폴더");
     s.sees("v16 = 16");
-    s.click("전체 파일");
+    s.menu("파일");
     assert_eq!(s.text(), seen);
 }
 
@@ -444,7 +444,7 @@ fn b22_everything_since_the_base_is_on_one_page() {
     commit(&r.root, "작업");
     write(&r.root, "doing.py", "e = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     // staging이 있으면 staging이 처음 기준이다
     s.sees("staging에서 갈라진 뒤 바뀐 전부");
     s.sees("3개 파일 +3 -0");
@@ -472,7 +472,7 @@ fn back_returns_across_worktrees_menus_and_places() {
     let mut seen = vec![];
     let same = |s: &Screen, t: &[String]| assert_eq!(s.code(), t);
     let mut keep = |s: &Screen| seen.push(s.code());
-    s.click("미커밋 30");
+    s.menu_of("미커밋", 30);
     s.wheel(true, 1, true);
     s.click("f20.py");
     s.wheel(false, 7, true);
@@ -480,32 +480,32 @@ fn back_returns_across_worktrees_menus_and_places() {
     s.click("f25.py");
     s.wheel(false, 3, true);
     keep(&s);
-    s.click("전체 diff");
+    s.menu("diff");
     s.wheel(false, 90, true);
     keep(&s);
     s.click("f10.py");
     s.wheel(false, 2, true);
     keep(&s);
-    s.click("Git");
+    s.menu("Git");
     s.click("  bb  ");
     s.click("▸ many");
     s.click("f05.py");
     s.wheel(false, 9, true);
     keep(&s);
-    s.click("Git");
+    s.menu("Git");
     s.click("▾ 브랜치");
     s.click("▸ 커밋 그래프");
     s.click("처음");
     s.sees("shop › 커밋 ");
     // 거꾸로 하나씩 돌아온다. 메뉴만 바꾼 것은 세지 않는다
     s.key(KeyCode::Backspace, NONE);
-    s.click("전체 파일");
+    s.menu("파일");
     same(&s, &seen[4]);
     s.key(KeyCode::Backspace, NONE);
     s.sees("shop › bb");
     s.key(KeyCode::Left, KeyModifiers::ALT);
     s.sees("shop › aa");
-    s.click("전체 diff");
+    s.menu("diff");
     same(&s, &seen[3]);
     s.click_right("← 뒤로");
     same(&s, &seen[2]);
@@ -529,12 +529,12 @@ fn back_returns_the_distance_from_the_base() {
     commit(&r.root, "둘");
     let mut s = Screen::open(&r.root);
     assert!(row(&s, "main ").contains("2↑"), "{}", s.text());
-    s.click("전체 diff");
+    s.menu("diff");
     s.click(" main ");
-    s.click("Git");
+    s.menu("Git");
     assert!(row(&s, "staging ").contains("2↓"), "{}", s.text());
     s.key(KeyCode::Backspace, NONE);
-    s.click("Git");
+    s.menu("Git");
     assert!(row(&s, "main ").contains("2↑"), "{}", s.text());
 }
 
@@ -549,16 +549,16 @@ fn changing_the_base_keeps_the_file() {
         write(&r.root, &format!("f{i}.py"), &long(60));
     }
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.click("f3.py");
-    assert!(s.lines()[1].contains("f3.py  추가 +60"), "{}", s.text());
+    assert!(s.lines()[0].contains("f3.py  추가 +60"), "{}", s.text());
     s.click(" main ");
-    assert!(s.lines()[1].contains("f3.py  추가 +60"), "{}", s.text());
+    assert!(s.lines()[0].contains("f3.py  추가 +60"), "{}", s.text());
     // 전부 보는 중에도 같다
-    s.click("전체 diff");
-    assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
+    s.menu("diff");
+    assert!(s.lines()[1].contains("f3.py"), "{}", s.text());
     s.click(" staging ");
-    assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
+    assert!(s.lines()[1].contains("f3.py"), "{}", s.text());
 }
 
 /// 조금만 넘치는 목록을 내려도 위에 고정한 줄이 모두 남는다
@@ -569,7 +569,7 @@ fn pinned_lines_all_stay() {
         write(&r.root, &format!("f{i:02}.py"), "x = 1\n");
     }
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("33개 파일 +33");
     s.wheel(true, 5, true);
     s.sees("f32.py");
@@ -585,7 +585,7 @@ fn counts_match_the_painted_lines() {
     commit(&r.root, "처음 모양");
     write(&r.root, "x.py", "c\na\nc\nd\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("x.py");
     let painted = |bg| (0..40).filter(|&y| (100..160).any(|x| s.buf[(x, y)].bg == bg)).count();
     s.sees(&format!("수정 +{}", painted(theme::ADD_BG)));
@@ -601,14 +601,14 @@ fn an_open_submodule_follows_edits() {
     let mut s = Screen::sized(&r.root, 160, 40, true);
     s.click("▸ 서브모듈");
     s.click("libs/kit");
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     write(&r.root, "libs/kit/one.py", "a = 1\n");
-    until(&mut s, "첫 파일", |s| s.text().contains("one.py") && s.text().contains("미커밋 1"));
+    until(&mut s, "첫 파일", |s| s.text().contains("one.py") && s.count("미커밋") == Some(1));
     write(&r.root, "libs/kit/two.py", "b = 1\n");
-    until(&mut s, "둘째 파일", |s| s.text().contains("two.py") && s.text().contains("미커밋 2"));
+    until(&mut s, "둘째 파일", |s| s.text().contains("two.py") && s.count("미커밋") == Some(2));
     git(&r.root.join("libs/kit"), &["switch", "-qc", "work"]);
     commit(&r.root.join("libs/kit"), "서브모듈의 커밋");
-    until(&mut s, "커밋", |s| s.text().contains("미커밋 0") && s.text().contains("커밋 1"));
+    until(&mut s, "커밋", |s| s.count("미커밋") == Some(0) && s.count("커밋") == Some(1));
 }
 
 /// 돌아온 자리에서는 왼쪽 목록도 떠날 때 보던 줄에 있다
@@ -622,20 +622,20 @@ fn back_returns_the_list_across_worktrees() {
         }
     }
     let mut s = Screen::open(&a);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ many");
-    s.wheel(true, 12, true);
+    s.wheel(true, 8, true);
     s.click("f40.py");
     let files = s.text();
-    s.click("미커밋 90");
+    s.menu_of("미커밋", 90);
     s.wheel(true, 5, true);
     let changes = s.text();
-    s.click("Git");
+    s.menu("Git");
     s.click("  bb  ");
     s.key(KeyCode::Backspace, NONE);
-    s.click("미커밋 90");
+    s.menu_of("미커밋", 90);
     assert_eq!(s.text(), changes);
-    s.click("전체 파일");
+    s.menu("파일");
     assert_eq!(s.text(), files);
     // 목록을 보다가 바로 다른 곳으로 간 때
     s.key(KeyCode::Char('p'), KeyModifiers::CONTROL);
@@ -658,7 +658,7 @@ fn back_from_a_definition_returns_the_list() {
     write(&r.root, "aaa/__init__.py", "");
     write(&r.root, "aaa/deep/__init__.py", "");
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("▸ zzz");
     s.wheel(true, 6, true);
     s.click("z30.py");
@@ -684,10 +684,14 @@ fn back_retraces_a_random_walk() {
     write(&r.root, "keep.py", "k = 1\n");
     git(&r.root, &["stash", "push", "-qu", "-m", "잠깐"]);
     let mut s = Screen::open(&a);
-    for t in ["▸ stash", "▾ 브랜치", "▸ 커밋 그래프", "전체 파일", "▸ src", "▸ app", "커밋 1", "큰 파일"]
-    {
+    for t in ["▸ stash", "▾ 브랜치", "▸ 커밋 그래프"] {
         s.click(t);
     }
+    s.menu("파일");
+    s.click("▸ src");
+    s.click("▸ app");
+    s.menu_of("커밋", 1);
+    s.click("큰 파일");
     let mut seed: u32 = std::env::var("PEEK_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7);
     let mut dice = |n: usize| {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
@@ -703,7 +707,9 @@ fn back_retraces_a_random_walk() {
         let mut now = (s.app.cur.id.clone(), s.text());
         match dice(7) {
             0 => {
-                s.key(KeyCode::Char('1'), NONE);
+                if s.app.tab != Tab::Git {
+                    s.key(KeyCode::Char('1'), NONE);
+                }
                 now.1 = s.text();
                 let t = ["  aa ", "  bb ", "잠깐", "큰 파일", "shop  "][dice(5)];
                 if s.at(t, true).is_some() {
@@ -717,7 +723,13 @@ fn back_retraces_a_random_walk() {
                     s.click(t);
                 }
             }
-            2 | 3 => s.key(KeyCode::Char(['2', '3', '4', '5'][dice(4)]), NONE),
+            2 | 3 => {
+                // 지금 메뉴를 다시 고르면 목록이 접힌다
+                let i = dice(4) + 1;
+                if s.app.tabs().get(i).is_some_and(|t| *t != s.app.tab) {
+                    s.key(KeyCode::Char(['1', '2', '3', '4', '5'][i]), NONE);
+                }
+            }
             _ => {
                 let t = ["big.py", "new.py", "util.py", "README.md", " main ", " staging "][dice(6)];
                 if s.at(t, true).is_some_and(|p| p.1 > 3) {
@@ -751,7 +763,7 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     }
     commit(&r.root, "작업");
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("in_one");
     s.sees("in_two");
     s.click("two.py");
@@ -766,10 +778,10 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     s.key(KeyCode::Backspace, NONE);
     s.sees("in_two");
     s.misses("in_one");
-    s.click("Git");
-    s.click("전체 diff");
+    s.menu("Git");
+    s.menu("diff");
     s.misses("in_one");
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("바뀐 전부");
     s.sees("in_one");
     s.sees("in_two");
@@ -777,7 +789,7 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     git(&r.root, &["branch", "staging"]);
     write(&r.root, "two.py", "in_two = 2\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.click(" main ");
     s.click("one.py");
     s.sees("in_one");
@@ -796,14 +808,14 @@ fn folders_of_the_whole_diff_start_open() {
     write(&r.root, "a/b/one.py", "x = 1\n");
     write(&r.root, "a/two.py", "x = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     for t in ["▾ a", "▾ b", "one.py", "two.py"] {
         assert!(s.at(t, true).is_some(), "{t}\n{}", s.text());
     }
     s.click("▾ b");
     assert!(s.at("one.py", true).is_none() && s.at("▸ b", true).is_some(), "{}", s.text());
-    s.click("전체 파일");
+    s.menu("파일");
     assert!(s.at("▸ docs", true).is_some(), "전체 파일은 접혀서 시작한다\n{}", s.text());
-    s.click("전체 diff");
+    s.menu("diff");
     assert!(s.at("one.py", true).is_none(), "{}", s.text());
 }

@@ -4,7 +4,7 @@
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use peektree::app::{App, Msg};
-use peektree::ui::Ui;
+use peektree::ui::{MENU, Ui};
 use peektree::watch::How;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -181,6 +181,49 @@ impl Screen {
         (0..a.height - 1).map(|y| (x..a.width).map(|x| self.buf[(x, y)].symbol()).collect::<String>()).collect()
     }
 
+    /// 왼쪽 목록의 줄들. 메뉴와 맨 위의 저장소 이름은 뺀다
+    pub fn list(&self) -> Vec<String> {
+        let end = self.buf.area.width - self.app.shape.width - 1;
+        (1..self.buf.area.height - 1).map(|y| self.cut(MENU..end, y)).collect()
+    }
+
+    /// 한 줄의 어느 칸부터 어느 칸까지의 글자
+    fn cut(&self, x: std::ops::Range<u16>, y: u16) -> String {
+        let mut end = x.start;
+        let mut s = String::new();
+        for x in x {
+            if x >= end {
+                let c = shown(self.buf[(x, y)].symbol());
+                end = x + peektree::text::width(c).max(1) as u16;
+                s += c;
+            }
+        }
+        s.trim_end().into()
+    }
+
+    /// 왼쪽 끝의 메뉴가 놓인 줄
+    fn menu_at(&self, name: &str) -> Option<u16> {
+        (0..self.buf.area.height - 1).find(|y| self.cut(1..MENU, *y) == name)
+    }
+
+    /// 메뉴 이름 아래의 개수
+    pub fn count(&self, name: &str) -> Option<usize> {
+        self.cut(1..MENU, self.menu_at(name)? + 1).replace(',', "").parse().ok()
+    }
+
+    #[track_caller]
+    pub fn menu(&mut self, name: &str) {
+        let y = self.menu_at(name).unwrap_or_else(|| panic!("메뉴에 “{name}”가 없음\n{}", self.text()));
+        self.left_click((1, y));
+    }
+
+    /// 개수를 확인하고 메뉴를 누른다
+    #[track_caller]
+    pub fn menu_of(&mut self, name: &str, n: usize) {
+        assert_eq!(self.count(name), Some(n), "{name}\n{}", self.text());
+        self.menu(name);
+    }
+
     pub fn text(&self) -> String {
         self.lines().join("\n")
     }
@@ -282,14 +325,14 @@ impl Screen {
     #[track_caller]
     pub fn first(&self) -> usize {
         let c = self.code();
-        c[3].split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{}", self.text()))
+        c[1].split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{}", self.text()))
     }
 
     /// 방향키로 고른 줄
     #[track_caller]
     pub fn picked(&self) -> String {
         let top = self.app.tops.get(&self.app.tab).copied().unwrap_or(0);
-        let l = self.lines()[4 + self.app.cursor.expect("고른 줄이 없음") - top].clone();
+        let l = self.list()[self.app.cursor.expect("고른 줄이 없음") - top].clone();
         assert!(l.starts_with('❯'), "{l}\n{}", self.text());
         l
     }

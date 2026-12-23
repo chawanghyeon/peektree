@@ -34,7 +34,7 @@ fn a_removed_worktree_is_told_once_and_skipped_by_back() {
     let (a, b) = (r.tree("aa"), r.tree("bb"));
     let mut s = Screen::open(&r.root);
     s.click("  aa  ");
-    s.click("Git");
+    s.menu("Git");
     s.click("  bb  ");
     git(&r.root, &["worktree", "remove", "--force", b.to_str().unwrap()]);
     reread(&mut s);
@@ -59,7 +59,7 @@ fn a_worktree_whose_folder_vanished_says_why() {
     write(&a, "README.md", "# 또 고침\n");
     let mut s = Screen::open(&a);
     s.key(KeyCode::Char('5'), NONE);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("README.md");
     s.sees("# 또 고침");
     let id = s.app.cur.id.clone();
@@ -70,10 +70,10 @@ fn a_worktree_whose_folder_vanished_says_why() {
     reread_tree(&mut s, &a);
     s.misses("커밋하지 않은 변경이 없습니다.");
     assert_eq!(s.app.cur.changes.ok(), None);
-    assert!(s.lines()[3].contains(short), "{}", s.text());
+    assert!(s.lines()[1].contains(short), "{}", s.text());
     s.key(KeyCode::Char('5'), NONE);
     s.click("작업");
-    assert!(s.lines()[4..].join("").contains(short), "{}", s.text());
+    assert!(s.list().join("").contains(short), "{}", s.text());
     s.key(KeyCode::Char('1'), NONE);
     // 브랜치 줄에도 워크트리 이름이 있어 고른 줄을 본다
     assert!(row(&s, "❯    aa ").contains(&short[..10]), "{}", s.text());
@@ -82,9 +82,12 @@ fn a_worktree_whose_folder_vanished_says_why() {
     s.app.act(Act::Open(id));
     s.settle();
     for t in ["2", "3", "4", "5"] {
-        s.key(KeyCode::Char(t.chars().next().unwrap()), NONE);
-        let list = s.lines()[4..].join("");
-        let want = if t == "3" { "기준 브랜치와 이어진 커밋이 없습니다." } else { short };
+        // 지금 메뉴를 다시 고르면 목록이 접힌다
+        if s.app.tab != s.app.tabs()[t.parse::<usize>().unwrap() - 1] {
+            s.key(KeyCode::Char(t.chars().next().unwrap()), NONE);
+        }
+        let list = s.list().join("");
+        let want = if t == "3" { "기준과 이어진 커밋이 없습니다." } else { short };
         assert!(list.contains(want), "{t}\n{}", s.text());
     }
 }
@@ -105,7 +108,7 @@ fn back_to_a_commit_of_a_vanished_folder_says_why() {
     std::fs::remove_dir_all(&a).unwrap();
     s.key(KeyCode::Backspace, NONE);
     s.sees("shop › aa");
-    assert!(s.lines()[3].contains("폴더가 없습니다"), "{}", s.text());
+    assert!(s.lines()[1].contains("폴더가 없습니다"), "{}", s.text());
 }
 
 #[test]
@@ -149,7 +152,7 @@ fn choosing_something_gone_stays_here() {
     }
     s.app.act(Act::Open(Id::Commit("gone".into())));
     s.settle();
-    let left = &s.lines()[4];
+    let left = &s.list()[0];
     assert!(left.contains("gone"), "git이 말한 이유: {left}");
 }
 
@@ -173,7 +176,7 @@ fn finding_from_a_stash_goes_to_the_last_folder() {
     for _ in 0..2 {
         s.key(KeyCode::Backspace, NONE);
     }
-    s.sees("넣어 둔 변경 1");
+    assert_eq!(s.count("변경"), Some(1), "{}", s.text());
     // 그 폴더가 지워졌으면 그대로 있는다
     git(&r.root, &["worktree", "remove", "--force", a.to_str().unwrap()]);
     reread(&mut s);
@@ -182,7 +185,7 @@ fn finding_from_a_stash_goes_to_the_last_folder() {
     assert_eq!(tip(&s), "지워진 워크트리입니다");
     assert!(s.app.find.is_none());
     assert_eq!(s.app.depth(), depth);
-    s.sees("넣어 둔 변경 1");
+    assert_eq!(s.count("변경"), Some(1), "{}", s.text());
 }
 
 #[test]
@@ -191,12 +194,12 @@ fn a_reverted_file_says_so() {
     write(&r.root, "README.md", "# 고침\n");
     write(&r.root, "docs/a.md", "# 고침\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 2");
+    s.menu_of("미커밋", 2);
     s.click("README.md");
     s.sees("수정 +1 -1");
     git(&r.root, &["checkout", "README.md"]);
     reread_tree(&mut s, &r.root);
-    s.sees("미커밋 1");
+    assert_eq!(s.count("미커밋"), Some(1), "{}", s.text());
     s.sees("이 파일에는 이제 커밋하지 않은 변경이 없습니다.");
 }
 
@@ -210,7 +213,7 @@ fn a_page_of_all_changes_and_the_graph_follow_edits() {
     commit(&r.root, "새 커밋");
     reread(&mut s);
     s.sees("새 커밋");
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("main에서 갈라진 뒤 바뀐 것이 없습니다.");
     write(&r.root, "fresh.py", "x = 1\n");
     reread_tree(&mut s, &r.root);
@@ -226,12 +229,12 @@ fn an_edit_hidden_from_the_status_is_shown() {
     let r = Repo::new();
     git(&r.root, &["update-index", "--assume-unchanged", "README.md"]);
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("README.md");
     write(&r.root, "README.md", "# 조용히 고침\n");
     reread_tree(&mut s, &r.root);
     s.sees("# 조용히 고침");
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
 }
 
 #[test]
@@ -245,7 +248,7 @@ fn late_answers_for_another_worktree_are_dropped() {
     s.app.act(Act::Open(Id::Tree(r.root.clone())));
     s.settle();
     s.sees("shop › 메인 폴더");
-    s.sees("미커밋 0");
+    assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.misses("only_a.py");
 }
 
@@ -303,9 +306,9 @@ fn a_new_file_in_a_new_folder_is_seen_when_watching_folder_by_folder() {
     let mut s = Screen::raw(&r.root, 160, 40, Some(|_| How::Folders));
     s.settle();
     write(&r.root, "born/first.py", "a = 1\n");
-    until(&mut s, "새 폴더의 파일", |s| s.text().contains("미커밋 1"));
+    until(&mut s, "새 폴더의 파일", |s| s.count("미커밋") == Some(1));
     write(&r.root, "born/second.py", "b = 1\n");
-    until(&mut s, "새 폴더의 둘째 파일", |s| s.text().contains("미커밋 2"));
+    until(&mut s, "새 폴더의 둘째 파일", |s| s.count("미커밋") == Some(2));
 }
 
 #[test]
@@ -316,7 +319,7 @@ fn without_notices_it_reads_again_by_itself() {
     s.settle();
     write(&r.root, "born.py", "a = 1\n");
     git(&r.root, &["branch", "born"]);
-    until(&mut s, "새 파일", |s| s.text().contains("미커밋 1"));
+    until(&mut s, "새 파일", |s| s.count("미커밋") == Some(1));
     until(&mut s, "새 브랜치", |s| s.text().contains("브랜치 2"));
 }
 
@@ -360,7 +363,7 @@ fn losing_the_notices_is_told_once() {
     s.app.watched(true);
     assert_eq!(tip(&s), "");
     write(&r.root, "born.py", "a = 1\n");
-    until(&mut s, "새 파일", |s| s.text().contains("미커밋 1"));
+    until(&mut s, "새 파일", |s| s.count("미커밋") == Some(1));
 }
 
 // 이동
@@ -391,7 +394,7 @@ fn before_anything_is_read_the_keys_already_work() {
 fn back_remembers_the_last_200_places() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     for i in 0..205 {
         s.click(["README.md", ".gitignore"][i % 2]);
     }
@@ -409,16 +412,16 @@ fn leaving_the_page_of_all_changes_keeps_the_file() {
     write(&r.root, "a.py", &long(60));
     write(&r.root, "b.py", "b = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.click("b.py");
     let depth = s.app.depth();
     // 이미 고른 기준은 다시 골라도 그대로다
     s.app.act(Act::Base("main".into()));
     assert_eq!(s.app.depth(), depth);
     s.click("a.py");
-    s.click("미커밋 2");
+    s.menu_of("미커밋", 2);
     s.sees("a.py  추가 +60");
-    s.click("전체 diff");
+    s.menu("diff");
     s.key(KeyCode::Char('5'), NONE);
     s.sees("왼쪽에서 파일을 고르면 여기에 코드가 나옵니다.");
 }
@@ -446,7 +449,7 @@ fn trouble_with_ty_is_told_where_you_clicked() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
     s.app.find_ty = |_, _| None;
-    for t in ["전체 파일", "▸ src", "▸ app", "main.py"] {
+    for t in ["파일", "▸ src", "▸ app", "main.py"] {
         s.click(t);
     }
     s.jump("named(a)");
@@ -470,7 +473,7 @@ fn definitions_inside_packages_and_the_standard_library() {
     write(&r.root, &format!("{v}/kit/__init__.py"), "from os import getcwd\ndef tool():\n    return getcwd()\n");
     write(&r.root, "ext.py", "from kit import tool\n\ntool()\n");
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.jump("tool()");
     s.sees("kit › __init__.py");
     s.sees("외부 패키지");
@@ -483,8 +486,8 @@ fn definitions_inside_packages_and_the_standard_library() {
     s.jump("getcwd()");
     s.sees("Python 표준 라이브러리");
     s.sees("os › __init__.pyi");
-    s.click("전체 파일");
-    s.click("전체 diff");
+    s.menu("파일");
+    s.menu("diff");
     s.sees("main에서 갈라진 뒤 바뀐 전부");
 }
 
@@ -493,7 +496,7 @@ fn a_late_definition_does_not_pull_you_back() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["전체 파일", "▸ src", "▸ app", "main.py"] {
+    for t in ["파일", "▸ src", "▸ app", "main.py"] {
         s.click(t);
     }
     let at = s.at("named(a)", false).unwrap();
@@ -510,7 +513,7 @@ fn the_marked_line_follows_edits() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["전체 파일", "▸ src", "▸ app", "main.py"] {
+    for t in ["파일", "▸ src", "▸ app", "main.py"] {
         s.click(t);
     }
     s.click("▾ src");
@@ -531,7 +534,7 @@ fn uses_open_above_when_there_is_no_room_below() {
     let calls = "last()\n".repeat(20);
     write(&r.root, "x.py", &format!("{}def last():\n    return 1\n{calls}", long(32)));
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("x.py");
     let (_, y) = s.at("last():", false).unwrap();
     assert!(y > 30);
@@ -553,7 +556,7 @@ fn a_definition_in_an_ignored_file_leaves_the_list() {
         write(&r.root, &format!("f{i:02}.py"), "x = 1\n");
     }
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.wheel(true, 30, true);
     s.click("zz.py");
     let top = s.app.tops[&s.app.tab];
@@ -570,12 +573,10 @@ fn a_repo_without_a_base_branch_says_so() {
     let r = Repo::new();
     git(&r.root, &["branch", "-m", "main", "dev"]);
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
-    // 좁은 왼쪽에서는 끝이 잘린다
-    assert_eq!(s.text().matches("기준으로 삼을 main이나 staging 브랜치가").count(), 2, "{}", s.text());
-    s.sees("기준으로 삼을 main이나 staging 브랜치가 없습니다.");
+    s.menu("diff");
+    assert_eq!(s.text().matches("기준인 main, staging이 없습니다.").count(), 2, "{}", s.text());
     s.key(KeyCode::Char('5'), NONE);
-    assert!(s.lines()[4].contains("기준으로 삼을 main이나 staging 브랜치가"));
+    assert!(s.list()[0].contains("기준인 main, staging이 없습니다."));
 }
 
 #[test]
@@ -597,15 +598,8 @@ fn empty_sections_say_so_and_long_titles_wrap() {
     }
     s.key(KeyCode::Char('5'), NONE);
     // 제목은 잘리지 않고 여러 줄에 나온다
-    let w = s.buf.area.width - s.app.shape.width - 1;
-    let title: String = s.lines()[4..]
-        .iter()
-        .take_while(|l| !l.contains("1개 파일"))
-        .map(|l| {
-            let l: String = l.chars().take(w as usize).collect();
-            l.split("왼쪽에서").next().unwrap().trim().to_string()
-        })
-        .collect();
+    let list = s.list();
+    let title: String = list.iter().take_while(|l| !l.contains("1개 파일")).map(|l| l.trim()).collect();
     assert_eq!(title.replace(' ', ""), format!("앞에온짧은말{word}끝"));
 }
 
@@ -627,7 +621,7 @@ fn folders_shared_by_only_some_files_split_there() {
     write(&r.root, "one/two/a/x.py", "x = 1\n");
     write(&r.root, "one/two/b/y.py", "y = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 2");
+    s.menu_of("미커밋", 2);
     s.sees("▾ one/two");
     s.sees("▾ a ");
     s.sees("▾ b ");
@@ -650,7 +644,7 @@ fn files_that_cannot_be_painted_say_why() {
     write(&r.root, "empty.py", "");
     std::fs::write(r.root.join("new.bin"), [0u8; 10]).unwrap();
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 7");
+    s.menu_of("미커밋", 7);
     for (f, want) in [
         ("pic.bin", "글자 파일이 아니라서 내용을 보여 주지 않습니다. 크기 10바이트 → 2.9KB"),
         ("empty.py", "빈 파일입니다."),
@@ -663,12 +657,12 @@ fn files_that_cannot_be_painted_say_why() {
         s.click(f);
         s.sees(want);
     }
-    s.click("전체 diff");
+    s.menu("diff");
     // 색인에서 빠졌어도 기준과 비교해 고친 파일로 센다
     s.click("back.py");
     let at = s.at("back.py", true).unwrap().1 as usize;
     assert!(s.lines()[at].contains("+1 -1  M"), "{}", s.text());
-    s.click("전체 파일");
+    s.menu("파일");
     for (f, want) in [("empty.py", "빈 파일입니다."), ("new.bin", "내용을 보여 주지 않습니다. 크기 10바이트")]
     {
         s.click(f);
@@ -686,18 +680,18 @@ fn submodule_changes_show_the_commits() {
     commit(&r.root.join("libs/kit"), "새 커밋");
     let new = git(&r.root.join("libs/kit"), &["rev-parse", "HEAD"]);
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("kit");
     s.sees(&format!("서브모듈 커밋 {}", &old[..20]));
     s.sees(&format!("서브모듈 커밋 {}", &new[..20]));
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees(&format!("서브모듈 커밋 {}", &old[..20]));
     s.sees(&format!("서브모듈 커밋 {}", &new[..20]));
     // 커밋은 그대로이고 안의 파일만 고친 때
     commit(&r.root, "서브모듈 올림");
     write(&r.root, "libs/kit/README.md", "# 고침\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("kit");
     s.sees("서브모듈 안에 커밋하지 않은 변경이 있습니다.");
     git(&r.root, &["submodule", "deinit", "-f", "libs/kit"]);
@@ -717,7 +711,7 @@ fn links_and_modes_are_shown() {
     std::fs::set_permissions(r.root.join("README.md"), x).unwrap();
     symlink("docs/a.md", r.root.join("link")).unwrap();
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 2");
+    s.menu_of("미커밋", 2);
     assert!(row(&s, "link").contains("+1"));
     s.click("link");
     s.sees("docs/a.md");
@@ -735,7 +729,7 @@ fn renames_are_shown_in_every_menu() {
     let mut s = Screen::open(&r.root);
     s.key(KeyCode::Char('5'), NONE);
     assert!(row(&s, "2개 파일").contains("방금"), "이름을 바꾼 파일은 하나로 센다\n{}", s.text());
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("R  src/app/tool.py  이전 이름 src/app/util.py");
 }
 
@@ -759,7 +753,7 @@ fn a_shorter_list_keeps_a_chosen_line() {
         write(&r.root, &format!("f{i}.py"), "x = 1\n");
     }
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 5");
+    s.menu_of("미커밋", 5);
     s.key(KeyCode::Up, NONE);
     assert!(s.picked().contains("f4.py"));
     for i in 2..5 {
@@ -776,7 +770,7 @@ fn one_side_that_wraps_leaves_room_on_the_other() {
     commit(&r.root, "짧은 줄");
     write(&r.root, "x.py", &format!("a = \"{}\"\nend = 1\n", "길".repeat(60)));
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("x.py");
     let (x, y) = s.at("a = 1", false).unwrap();
     let end = s.at("end = 1", false).unwrap().1;
@@ -792,7 +786,7 @@ fn code_has_its_colors() {
     let src = "class A:\n    def go(self):  # 설명\n        return f((([\"\\n\"])))\n";
     write(&r.root, "x.py", src);
     let mut s = Screen::open(&r.root);
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("x.py");
     let fg = |t: &str, n: u16| {
         let (x, y) = s.at(t, false).unwrap();
@@ -812,7 +806,7 @@ fn a_repo_without_commits_can_be_read() {
     let at = peektree::git::canon(d.path());
     git(&at, &["init", "-qb", "main"]);
     let mut s = Screen::open(&at);
-    s.click("전체 파일");
+    s.menu("파일");
     s.sees("파일이 없습니다.");
     write(&at, "a.py", "a = 1\nb = 2\n");
     write(&at, "b.py", "b = 1\n");
@@ -820,14 +814,14 @@ fn a_repo_without_commits_can_be_read() {
     reread_tree(&mut s, &at);
     s.click("a.py");
     s.sees("b = 2");
-    s.click("미커밋 2");
+    s.menu_of("미커밋", 2);
     for (f, n) in [("a.py", "+2  A"), ("b.py", "+1  A")] {
         let y = s.at(f, true).unwrap().1 as usize;
         assert!(s.lines()[y].contains(n), "{}", s.text());
     }
     s.key(KeyCode::Char('5'), NONE);
-    s.sees("기준으로 삼을 main이나 staging 브랜치가");
-    s.click("Git");
+    s.sees("기준인 main, staging이 없습니다.");
+    s.menu("Git");
     s.click("▸ 커밋 그래프");
     s.sees("미커밋");
 }
@@ -844,7 +838,7 @@ fn a_bare_repo_opens_its_worktree() {
     git(&bare, &["worktree", "add", "-q", t.to_str().unwrap(), "main"]);
     let mut s = Screen::open(&bare);
     s.sees("워크트리 1");
-    s.click("전체 파일");
+    s.menu("파일");
     s.click("README.md");
     s.sees("# shop");
 }
@@ -866,7 +860,7 @@ fn finding_a_file_in_a_folded_folder_unfolds_it() {
     let r = Repo::new();
     write(&r.root, "src/app/new.py", "n = 1\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     s.click("▾ src/app");
     assert!(s.at("new.py", true).is_none());
     s.key(KeyCode::Char('p'), CTRL);
@@ -893,13 +887,13 @@ fn a_branch_page_does_not_claim_uncommitted_changes() {
     write(&r.root, "mine.py", "m = 1\n");
     git(&r.root, &["update-ref", "refs/remotes/origin/far", "work"]);
     let mut s = Screen::open(&r.root);
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("1개 파일, 커밋하지 않은 변경 포함");
-    s.click("Git");
+    s.menu("Git");
     s.click("▸ 커밋 그래프");
     assert_eq!(s.color("origin/far", true).0, theme::REMOTE);
     s.click("  work  ");
-    s.click("전체 diff");
+    s.menu("diff");
     s.sees("1개 파일");
     s.misses("커밋하지 않은 변경 포함");
     s.misses("mine.py");
@@ -914,7 +908,7 @@ fn a_change_only_in_the_index_has_no_line_count() {
     git(&r.root, &["add", "README.md"]);
     write(&r.root, "README.md", "# shop\n");
     let mut s = Screen::open(&r.root);
-    s.click("미커밋 1");
+    s.menu_of("미커밋", 1);
     assert!(!row(&s, "README.md").contains('+'));
     s.click("README.md");
     s.sees("내용은 같고, 실행 권한이나 git에 올린 상태만 바뀌었습니다.");

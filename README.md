@@ -35,7 +35,7 @@ peektree
 | Cmd+클릭 (Windows, WSL은 Ctrl+클릭) | 정의로 이동, 정의에서는 사용하는 곳 |
 | Ctrl+P | 파일 찾기 |
 | 오른쪽 클릭, Backspace, Alt+← | 뒤로 |
-| Tab, 1~5 | 메뉴 바꾸기 |
+| Tab, 1~5 | 메뉴 바꾸기. 지금 메뉴를 다시 고르면 목록 접기 |
 | ↑ ↓ ← → Enter | 목록에서 옮기고, 접고 펼치고, 고르기 |
 | Space, PageUp, PageDown, Home, End, J, K | 코드 넘기기 |
 | Q, Ctrl+C | 끝내기 |
