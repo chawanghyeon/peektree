@@ -187,6 +187,32 @@ fn the_cursor_follows_wrapped_lines() {
     assert_eq!(s.caret, Some((x, y)), "더 올라갈 줄이 없으면 처음에 선다");
 }
 
+/// 이어지는 조각은 들여써 놓이고, 커서와 누르는 자리도 그 글자를 따라간다
+#[test]
+fn the_cursor_stands_on_indented_pieces() {
+    use KeyCode::{Down, End, Up};
+    let line = format!("    call({}last)", "argument, ".repeat(16));
+    let (_r, mut s) = opened("a.py", &format!("{line}\nx = 1\n"));
+    let (x, y) = s.at("call(", false).unwrap();
+    let last = s.at("last)", false).unwrap();
+    assert_eq!(last.1, y + 1, "{}", s.text());
+    let row = &s.lines()[y as usize + 1];
+    assert!(row.contains("argument, last)") && !row.contains("│"), "{row}");
+    let first = s.code()[y as usize + 1].find("argument").unwrap() as u16 + (160 - s.app.shape.width - 1);
+    assert_eq!(first, x + 2, "들여쓴 줄보다 두 칸 안쪽");
+    s.left_click(last);
+    assert_eq!(s.caret, Some(last));
+    s.typed("z");
+    s.sees("zlast)");
+    press(&mut s, &[End]);
+    assert_eq!(s.caret, Some((last.0 + 6, last.1)));
+    press(&mut s, &[Up, Down]);
+    assert_eq!(s.caret, Some((last.0 + 6, last.1)), "올라갔다 내려오면 제자리다");
+    // 들여쓴 빈자리를 누르면 그 조각의 첫 글자에 선다
+    s.left_click((x - 2, last.1));
+    assert_eq!(s.caret, Some((first, last.1)));
+}
+
 #[test]
 fn typing_scrolls_to_the_cursor() {
     let (_r, mut s) = opened("a.py", &long(300));

@@ -1,6 +1,6 @@
 //! 코드에 둔 커서. 화면에서 옮겨 다니고 글자를 넣고 지울 자리를 정한다.
 
-use crate::text::{Text, cells, wraps};
+use crate::text::{Text, cells, hang, wraps};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -38,6 +38,11 @@ fn pieces(line: &str, w: usize) -> Vec<Range<usize>> {
     s.into_iter().zip(ends).map(|(a, b)| a..b).collect()
 }
 
+/// `i`번째 조각이 시작하는 칸
+fn indent(line: &str, w: usize, i: usize) -> usize {
+    if i == 0 { 0 } else { hang(line, w) }
+}
+
 fn inside<'a>(line: &'a str, r: &Range<usize>) -> impl Iterator<Item = crate::text::Cell<'a>> {
     let r = r.clone();
     cells(line).skip_while(move |c| c.at < r.start).take_while(move |c| c.at < r.end)
@@ -58,7 +63,7 @@ impl Edit {
         let l = t.line(self.line);
         let p = pieces(l, w);
         let i = p.iter().rposition(|r| r.start <= self.at).unwrap_or(0);
-        (i, inside(l, &(p[i].start..self.at)).map(|c| c.width).sum())
+        (i, indent(l, w, i) + inside(l, &(p[i].start..self.at)).map(|c| c.width).sum::<usize>())
     }
 
     pub fn go(&mut self, t: &Text, w: usize, to: Go) {
@@ -99,7 +104,7 @@ impl Edit {
             }
         }
         let l = t.line(self.line);
-        let mut x = 0;
+        let mut x = indent(l, w, i);
         self.at = if p[i].end == l.len() { l.len() } else { before(l, p[i].end) };
         for c in inside(l, &p[i]) {
             x += c.width;

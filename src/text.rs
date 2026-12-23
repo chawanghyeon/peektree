@@ -194,21 +194,52 @@ fn plain(s: &str) -> bool {
     s.bytes().all(|b| (b' '..0x7f).contains(&b))
 }
 
-/// 폭에 맞춰 줄을 나눌 때 두 번째부터의 시작 위치
+/// 폭에 맞춰 줄을 나눌 때 두 번째부터의 시작 위치. 낱말 사이나 여는 괄호, 쉼표 뒤처럼
+/// 읽기 좋은 자리에서 나눈다.
+/// 두 번째부터는 `hang`만큼 들여써 놓이고, 폭을 채운 뒤의 빈칸 하나는 폭 밖에 놓일 수 있다
 pub fn wraps(s: &str, width: usize) -> Vec<usize> {
     let width = width.max(TAB);
     if s.len() <= width && plain(s) {
         return vec![];
     }
-    let (mut x, mut out) = (0, vec![]);
+    let hang = hang(s, width);
+    let mut out = vec![];
+    // 나눌 만한 마지막 자리와 그 앞까지의 칸
+    let (mut x, mut good, mut last) = (0, None, "");
     for c in cells(s) {
-        if x + c.width > width {
-            out.push(c.at);
-            x = 0;
+        let word = c.text != " " && " ([{,;/".contains(last) && !")]},;".contains(c.text);
+        // `a.b().c()`는 호출이 끝난 점 앞에서도 나눈다
+        if x > width / 2 && (word || last == ")" && c.text == ".") {
+            good = Some((c.at, x));
+        }
+        if x + c.width > width && !(x == width && c.text == " ") {
+            let (at, used) = good.take().unwrap_or((c.at, x));
+            out.push(at);
+            x = hang + x - used;
         }
         x += c.width;
+        last = c.text;
     }
     out
+}
+
+/// 줄바꿈한 두 번째 조각부터 들여쓰는 칸. 줄의 들여쓰기보다 두 칸 안쪽이고, 좁은 화면에서는 들여쓰지 않는다
+pub fn hang(s: &str, width: usize) -> usize {
+    if width < 20 {
+        return 0;
+    }
+    let lead = &s[..s.len() - s.trim_start_matches([' ', '\t']).len()];
+    (self::width(lead) + 2).min(width / 2)
+}
+
+/// 폭을 넘기 전까지의 길이
+pub fn fit(s: &str, max: usize) -> usize {
+    let mut x = 0;
+    let over = cells(s).find(|c| {
+        x += c.width;
+        x > max
+    });
+    over.map_or(s.len(), |c| c.at)
 }
 
 /// 폭에 넘치면 끝을 …로 줄인다
@@ -281,6 +312,35 @@ mod tests {
         assert_eq!(t.lines().collect::<Vec<_>>(), ["a", "b", "", "c"]);
         assert_eq!(Text::new("a\n".into()).len(), 1);
         assert_eq!(Text::new(String::new()).len(), 0);
+    }
+
+    #[test]
+    fn long_lines_wrap_between_words() {
+        let cut = |s: &'static str, w: usize| {
+            let mut at = vec![0];
+            at.extend(wraps(s, w));
+            at.push(s.len());
+            at.windows(2).map(|x| &s[x[0]..x[1]]).collect::<Vec<_>>()
+        };
+        assert_eq!(cut("Load::Err(e) => return vec![note(e)],", 20), ["Load::Err(e) => ", "return vec![note(", "e)],"]);
+        // 이어지는 조각은 줄의 들여쓰기보다 두 칸 안쪽이라 그만큼 좁다
+        assert_eq!(cut("    let i = if files > 0 { i.right(x) }", 24), ["    let i = if files > 0 ", "{ i.right(x) }"]);
+        assert_eq!((hang("    let", 24), hang("let", 24), hang(&" ".repeat(50), 24), hang("    a", 19)), (6, 2, 12, 0));
+        assert_eq!(cut("list.collect().unwrap_or_default();", 24), ["list.collect()", ".unwrap_or_default();"]);
+        // 끊을 만한 자리가 너무 앞에 있으면 폭을 채운다
+        assert_eq!(cut("a bcdefghijklmnopqrstuvwxyz", 20), ["a bcdefghijklmnopqrs", "tuvwxyz"]);
+        // 폭을 꼭 채운 낱말 뒤의 빈칸은 오른쪽 끝에 비워 둔 칸에 들어간다
+        assert_eq!(cut("abcdefghij klmnopqrs tuv", 20), ["abcdefghij klmnopqrs ", "tuv"]);
+        assert_eq!(cut("한글도 낱말 사이에서 나눈다", 20), ["한글도 낱말 사이에서 ", "나눈다"]);
+        for w in 4..60 {
+            let s = "\tfn 이름(a: &str, b: [u8; 4]) -> Vec<(usize, usize)> { a.b().c(\"  두 칸  \") }          끝";
+            let at = wraps(s, w);
+            assert!(at.is_sorted_by(|a, b| a < b), "{w}: {at:?}");
+            for (i, x) in cut(s, w).iter().enumerate() {
+                let hang = if i == 0 { 0 } else { hang(s, w) };
+                assert!(hang + width(x) <= w.max(4) + 1, "{w}: {x:?}");
+            }
+        }
     }
 
     #[test]

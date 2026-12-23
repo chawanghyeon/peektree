@@ -20,7 +20,9 @@ use std::time::Instant;
 /// 화면에 그려진 코드 한 조각. 누른 자리의 글자를 찾는 데 쓴다
 struct Span {
     y: u16,
+    /// 코드가 시작하는 칸. 줄바꿈한 조각은 `hang`만큼 안쪽에 놓인다
     x: u16,
+    hang: u16,
     end: u16,
     line: u32,
     /// 줄바꿈한 조각의 번호
@@ -38,7 +40,7 @@ impl Span {
 
     /// 그린 글자의 위치와 화면에서 차지하는 칸
     fn cells<'a>(&self, t: &'a Text) -> impl Iterator<Item = (usize, Range<u16>)> + use<'a> {
-        let (mut x, from, to) = (self.x, self.from, self.to);
+        let (mut x, from, to) = (self.x + self.hang, self.from, self.to);
         let all = cells(t.line(self.line as usize));
         all.skip_while(move |c| c.at < from).take_while(move |c| c.at < to).map(move |c| {
             let start = x;
@@ -607,10 +609,10 @@ impl Ui {
                 }
                 _ => vec![],
             };
-            if let Some((from, to)) = code_line(buf, r, w, t, line, part, look, &words)
+            if let Some((hang, from, to)) = code_line(buf, r, w, t, line, part, look, &words)
                 && new != NONE
             {
-                self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), line: new, part, from, to });
+                self.code.push(Span { y, x: r.x + GUTTER, hang, end: r.right(), line: new, part, from, to });
             }
         };
         let same = |b: u32| if hit == Some(b) { Look::Hit } else { Look::Same };
@@ -1355,7 +1357,7 @@ enum Look {
     New,
 }
 
-/// 코드 한 줄의 한 조각을 그리고, 그린 글자의 범위를 답한다. `words`는 짝이 되는 줄과 다른 자리다
+/// 코드 한 줄의 한 조각을 그리고, 들여쓴 칸과 그린 글자의 범위를 답한다. `words`는 짝이 되는 줄과 다른 자리다
 #[allow(clippy::too_many_arguments)]
 fn code_line(
     buf: &mut Buffer,
@@ -1366,7 +1368,7 @@ fn code_line(
     part: u32,
     look: Look,
     words: &[Range<usize>],
-) -> Option<(usize, usize)> {
+) -> Option<(u16, usize, usize)> {
     if line == NONE {
         paint(buf, r, theme::NONE_BG);
         return None;
@@ -1401,7 +1403,8 @@ fn code_line(
     let to = cuts.get(part).copied().unwrap_or(l.len());
     let start = t.start(line as usize);
     let lead = l.len() - l.trim_start_matches([' ', '\t']).len();
-    let mut x = r.x + GUTTER;
+    let hang = if part == 0 { 0 } else { text::hang(l, w) as u16 };
+    let mut x = r.x + GUTTER + hang;
     let mut col = 0;
     for c in cells(l) {
         if c.at >= to {
@@ -1422,7 +1425,7 @@ fn code_line(
         }
         col += c.width;
     }
-    Some((from, to))
+    Some((hang, from, to))
 }
 
 /// 표준 라이브러리 경로에서 `python3.11/` 뒤의 위치

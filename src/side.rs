@@ -562,7 +562,7 @@ fn title(t: &str, sub: &str, w: usize, style: Style, act: Option<&Act>, out: &mu
         let mut word = word;
         // 한 줄보다 긴 낱말은 가운데를 자른다
         while width(&line) + width(word.trim_end()) > room {
-            let n = crate::text::wraps(word, room).first().copied().unwrap_or(word.len());
+            let n = crate::text::fit(word, room);
             line += &word[..n];
             word = &word[n..];
             put(&mut line);
