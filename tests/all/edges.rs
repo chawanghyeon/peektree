@@ -223,6 +223,25 @@ fn a_page_of_all_changes_and_the_graph_follow_edits() {
     s.sees("x = 1");
 }
 
+/// 고친 파일이 이미 있어도 새 파일과 지운 파일이 전체 파일 목록에 바로 나온다
+#[test]
+fn the_file_list_follows_new_and_deleted_files() {
+    let r = Repo::new();
+    write(&r.root, "a.py", "a = 1\n");
+    let mut s = Screen::open(&r.root);
+    s.menu("파일");
+    s.sees("a.py");
+    write(&r.root, "a.py", "a = 2\n");
+    reread_tree(&mut s, &r.root);
+    s.sees("README.md");
+    write(&r.root, "b.py", "b = 1\n");
+    std::fs::remove_file(r.root.join("README.md")).unwrap();
+    reread_tree(&mut s, &r.root);
+    s.sees("a.py");
+    s.sees("b.py");
+    s.misses("README.md");
+}
+
 /// 상태에 나오지 않는 파일도 고치면 다시 읽는다
 #[test]
 fn an_edit_hidden_from_the_status_is_shown() {

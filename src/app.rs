@@ -587,6 +587,9 @@ impl App {
         }
         let old = t.status.as_ref().filter(|_| s.error.is_none());
         let changed = old.is_some_and(|o| o.files != s.files);
+        // 있던 파일의 내용만 바뀌면 파일 목록은 그대로다
+        let names = |s: &Status| s.files.iter().map(|c| (c.path.clone(), c.old.clone(), c.kind)).collect::<Vec<_>>();
+        let listed = old.is_some_and(|o| names(o) != names(&s));
         let others =
             |s: &'_ Status| s.files.iter().filter(|c| !own.contains(c.path.as_str())).cloned().collect::<Vec<_>>();
         let news = old.is_some_and(|o| others(o) != others(&s));
@@ -607,11 +610,11 @@ impl App {
         if news {
             self.say("에이전트가 방금 이 워크트리를 고쳤습니다");
         }
-        if changed {
+        if listed {
             self.load_files();
-            if !matches!(self.cur.all, Load::No) {
-                self.load_all();
-            }
+        }
+        if changed && !matches!(self.cur.all, Load::No) {
+            self.load_all();
         }
     }
 
