@@ -1,6 +1,6 @@
 //! 앱의 상태와 동작. 읽는 일은 뒤에서 하고, 끝나면 그 결과를 받아 상태를 바꾼다.
 
-use crate::diff::{Doc, NONE};
+use crate::diff::{Doc, Line, NONE};
 use crate::edit::Go;
 use crate::git::{self, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Side, Status, Worktree};
 use crate::lsp::{self, Lsp, Place};
@@ -8,7 +8,7 @@ use crate::pool::Pool;
 use crate::store::{self, Store};
 use crate::syntax;
 use crate::text::{self, Text};
-use crate::view::{Anchor, Load as Want, Mode, Shape, View};
+use crate::view::{Anchor, End, Load as Want, Mode, Shape, View};
 use crate::watch::{Dirty, How, Watch};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -108,6 +108,7 @@ struct Spot {
     mode: Option<Mode>,
     at: Option<Anchor>,
     hit: Option<u32>,
+    mark: Option<Line>,
     against: Option<String>,
     commit: Option<String>,
     tops: HashMap<Tab, usize>,
@@ -1009,6 +1010,7 @@ impl App {
             mode: self.view.as_ref().map(|v| v.mode.clone()),
             at: self.view.as_ref().and_then(View::anchor),
             hit: self.view.as_ref().and_then(|v| v.hit),
+            mark: self.view.as_ref().and_then(|v| v.mark),
             against: self.against.clone(),
             commit: self.commit.clone(),
             tops: self.tops.clone(),
@@ -1076,7 +1078,7 @@ impl App {
                 Some(m) => {
                     self.show(m, s.at, None);
                     if let Some(v) = &mut self.view {
-                        v.hit = s.hit;
+                        (v.hit, v.mark) = (s.hit, s.mark);
                     }
                 }
                 None => self.view = None,
@@ -1299,6 +1301,44 @@ impl App {
         }
         self.remember(self.tab);
         self.show(m, None, None);
+    }
+
+    /// diff에서 다음이나 이전 변경으로 간다. 파일의 끝이면 목록의 옆 파일로 넘어간다
+    pub fn step(&mut self, down: bool) {
+        let Some(v) = &mut self.view else { return };
+        if v.waiting() || v.step(down) {
+            return;
+        }
+        let (list, path, tab) = match &v.mode {
+            Mode::Diff(p) => (self.cur.changes.ok(), p, Tab::Changes),
+            Mode::Since(p) => (self.cur.all.ok(), p, Tab::All),
+            Mode::Commit(h, p) => (self.cur.opened.get(h).and_then(Load::ok), p, Tab::Commits),
+            Mode::File(_) | Mode::Outside(_) => return,
+        };
+        let side = |c: &&Change| git::order(&c.path, path).is_gt() == down && c.path != *path;
+        let to = list.and_then(|l| if down { l.iter().find(side) } else { l.iter().rfind(side) });
+        let Some(p) = to.map(|c| c.path.clone()) else { return };
+        let m = match &v.mode {
+            Mode::Commit(h, _) => Mode::Commit(h.clone(), p.clone()),
+            Mode::Since(_) => Mode::Since(p.clone()),
+            _ => Mode::Diff(p.clone()),
+        };
+        self.remember(self.tab);
+        self.cursor = None;
+        self.stale = true;
+        if self.tab == tab {
+            self.unshut(&p);
+        }
+        self.show(m, None, None);
+        if let Some(v) = &mut self.view {
+            v.start(if down { End::First } else { End::Last });
+        }
+    }
+
+    /// 바뀐 파일의 목록에서 이 파일이 보이게 접힌 폴더를 펼친다
+    fn unshut(&mut self, p: &str) {
+        self.shut.retain(|d| !p.starts_with(d.as_str()));
+        self.reveal = true;
     }
 
     fn show(&mut self, m: Mode, at: Option<Anchor>, hit: Option<u32>) {
@@ -1704,8 +1744,7 @@ impl App {
         self.stale = true;
         if changed {
             self.tab = Tab::Changes;
-            self.reveal = true;
-            self.shut.retain(|d| !p.starts_with(d.as_str()));
+            self.unshut(&p);
             self.show(Mode::Diff(p), None, None);
         } else {
             self.tab = Tab::Files;

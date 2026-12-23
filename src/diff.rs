@@ -5,7 +5,7 @@ use imara_diff::{Algorithm, Diff, InternedInput};
 use std::sync::Arc;
 
 /// 바뀐 줄 앞뒤로 함께 보여 주는 줄 수
-const CONTEXT: u32 = 3;
+pub const CONTEXT: u32 = 3;
 
 /// 한쪽에 줄이 없음을 뜻하는 줄 번호
 pub const NONE: u32 = u32::MAX;
@@ -73,6 +73,12 @@ impl Doc {
             rows.extend((0..CONTEXT.min(a.len() as u32 - x)).map(|k| Row::Same(x + k, y + k)));
         }
         Self { a, b, rows, diff: true, ..Self::default() }
+    }
+
+    /// 이어진 변경마다 첫 화면 줄
+    pub fn changes(&self) -> impl DoubleEndedIterator<Item = usize> {
+        let changed = |i: usize| matches!(self.rows[i], Row::Changed(..));
+        (0..self.rows.len()).filter(move |&i| changed(i) && (i == 0 || !changed(i - 1)))
     }
 
     /// 줄 번호가 있는 화면 줄. 접혀 있으면 바로 다음 줄

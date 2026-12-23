@@ -9,7 +9,7 @@ use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, squeeze, width};
 use crate::theme::{self, bold, fg};
-use crate::view::{GUTTER, Mode, Shape, Slot};
+use crate::view::{GUTTER, Mode, Shape, Slot, View};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -511,8 +511,12 @@ impl Ui {
         let area = Rect::new(r.x, r.y, r.width - 1, r.height);
         match v.page.as_ref().map(|p| &p.slot) {
             Some(Slot::Doc(d)) => {
+                let mark = v.marked();
                 for ((row, part), y) in v.screen().zip(area.top()..area.bottom()) {
                     self.row(buf, area, y, d, row, part, v.hit);
+                    if part == 0 && mark == Some(row) {
+                        glyph(buf, area.x + 5, y, "❯", 1, fg(theme::POINTER));
+                    }
                 }
             }
             Some(Slot::Note(n)) => {
@@ -647,8 +651,9 @@ impl Ui {
         paint(buf, r, theme::SIDE);
         let key = if self.command.is_some() { "cmd" } else { "ctrl" };
         let edit = format!("고치는 중 · ctrl+s 저장 · esc 그만두기 · {key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기");
+        let step = if app.view.as_ref().is_some_and(View::stepped) { " · n 다음 변경" } else { "" };
         let read = format!(
-            "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기 · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
+            "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기{step} · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
         );
         let t = if app.editing() { &edit } else { &read };
         put(buf, r.x + 2, r.y, r.right() - 1, &clip(t, r.width as usize - 4), fg(theme::SOFT));
@@ -1008,6 +1013,8 @@ impl Ui {
             KeyCode::Char('q' | 'ㅂ') => app.close(),
             KeyCode::Char('j' | 'ㅓ') => app.scroll(1),
             KeyCode::Char('k' | 'ㅏ') => app.scroll(-1),
+            // 한글 자판에서는 터미널이 Shift를 알려 줄 때만 이전으로 간다
+            KeyCode::Char('n' | 'N' | 'ㅜ') => app.step(!k.modifiers.contains(KeyModifiers::SHIFT)),
             KeyCode::Char(' ') | KeyCode::PageDown => app.scroll(page),
             KeyCode::PageUp => app.scroll(-page),
             KeyCode::Home => app.scroll(-(u32::MAX as i64)),

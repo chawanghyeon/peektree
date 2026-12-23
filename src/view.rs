@@ -1,6 +1,6 @@
 //! 오른쪽 코드 칸. 파일 하나나 그 변경을 보여 준다.
 
-use crate::diff::{Doc, Line, NONE, Row, follow};
+use crate::diff::{CONTEXT, Doc, Line, NONE, Row, follow};
 use crate::edit::{Edit, Go};
 use crate::git::{self, Change, Side};
 use crate::store::{self, Seen};
@@ -133,6 +133,8 @@ pub struct View {
     goto: Option<Goto>,
     /// 이동해 온 줄
     pub hit: Option<u32>,
+    /// 다음이나 이전 변경으로 옮겨 왔으면 그 변경의 첫 줄
+    pub mark: Option<Line>,
     pub shape: Shape,
     /// 코드 대신 보여 줄 말
     pub note: Option<String>,
@@ -147,6 +149,14 @@ pub struct View {
 enum Goto {
     Hit(u32),
     Anchor(Anchor),
+    /// 첫 변경이나 마지막 변경
+    Change(End),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum End {
+    First,
+    Last,
 }
 
 /// 읽을 파일
@@ -165,6 +175,7 @@ impl View {
             top: 0,
             goto: None,
             hit: None,
+            mark: None,
             shape,
             note: None,
             edit: None,
@@ -182,6 +193,11 @@ impl View {
     pub fn at(mut self, a: Option<Anchor>) -> Self {
         self.goto = a.map(Goto::Anchor);
         self
+    }
+
+    /// 다 읽으면 이 변경으로 간다
+    pub fn start(&mut self, e: End) {
+        self.goto = Some(Goto::Change(e));
     }
 
     /// 보여 줄 파일. 내용이 그대로면 다시 읽지 않는다
@@ -219,10 +235,11 @@ impl View {
         let at = self.anchor();
         self.put(want, r);
         if let (Some(mut a), Some(old), Some(new)) = (at, old, self.doc().cloned()) {
-            a.line = a.line.map(|l| match l {
+            let moved = |l| match l {
                 Line::New(n) => Line::New(follow(&old.b, &new.b, n)),
                 Line::Old(n) => Line::Old(follow(&old.a, &new.a, n)),
-            });
+            };
+            (a.line, self.mark) = (a.line.map(moved), self.mark.map(moved));
             self.hit = self.hit.map(|n| follow(&old.b, &new.b, n));
             if let Some(e) = &mut self.edit {
                 e.follow(&new.b, follow(&old.b, &new.b, e.line as u32) as usize);
@@ -267,6 +284,10 @@ impl View {
                     self.top = y.saturating_sub(self.shape.height as u32 / 3);
                 }
                 Some(Goto::Anchor(a)) => self.land(a),
+                Some(Goto::Change(e)) => {
+                    let row = if e == End::First { d.changes().next() } else { d.changes().next_back() };
+                    self.stop(row);
+                }
                 None => {}
             }
         }
@@ -335,6 +356,53 @@ impl View {
         v.top = v.caret().unwrap_or(0).saturating_sub(y);
         v.clamp();
         Ok(v)
+    }
+
+    /// 다음이나 이전 변경으로 간다. 이 파일에 더 없으면 거짓
+    pub fn step(&mut self, down: bool) -> bool {
+        let Some(d) = self.doc() else { return false };
+        // 옮겨 온 변경이 화면에 있으면 거기서, 아니면 보이는 자리에서 이어 간다
+        let screen = self.top..self.top + self.shape.height as u32;
+        let now = self.mark.map(|l| d.find(l)).filter(|r| screen.contains(&self.starts()[*r]));
+        let row = match (now, down) {
+            (Some(r), true) => d.changes().find(|c| *c > r),
+            (Some(r), false) => d.changes().rfind(|c| *c < r),
+            (None, true) => d.changes().find(|c| self.seat(d, *c) > self.top),
+            (None, false) => d.changes().rfind(|c| self.seat(d, *c) < self.top),
+        };
+        self.stop(row);
+        row.is_some()
+    }
+
+    /// 변경의 앞 줄들까지 보이게 할 때 맨 위에 놓일 높이
+    fn seat(&self, d: &Doc, row: usize) -> u32 {
+        let same = d.rows[..row].iter().rev().take(CONTEXT as usize).take_while(|r| matches!(r, Row::Same(..))).count();
+        let from = row - same;
+        let from = from - usize::from(from > 0 && matches!(d.rows[from - 1], Row::Gap(_)));
+        // 앞 줄이 길게 줄바꿈되어도 변경이 화면 위쪽에 있게 한다
+        self.starts()[from].max(self.starts()[row].saturating_sub(self.shape.height as u32 / 3))
+    }
+
+    /// 화면 줄 `row`에서 시작하는 변경에 선다
+    fn stop(&mut self, row: Option<usize>) {
+        let (Some(d), Some(row)) = (self.doc(), row) else { return };
+        (self.mark, self.top) = (d.line(row), self.seat(d, row));
+        self.clamp();
+    }
+
+    /// 바뀐 곳을 차례로 볼 수 있는지
+    pub fn stepped(&self) -> bool {
+        !matches!(self.mode, Mode::File(_) | Mode::Outside(_))
+    }
+
+    /// 아직 읽는 중인지
+    pub fn waiting(&self) -> bool {
+        self.page.as_ref().is_some_and(|p| matches!(p.slot, Slot::Empty))
+    }
+
+    /// 옮겨 온 변경이 놓인 화면 줄
+    pub fn marked(&self) -> Option<usize> {
+        self.mark.zip(self.doc()).map(|(l, d)| d.find(l))
     }
 
     fn write(&mut self, d: Arc<Doc>) {

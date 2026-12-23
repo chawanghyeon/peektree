@@ -9,4 +9,5 @@ mod edit;
 mod icons;
 mod keys;
 mod look;
+mod next;
 mod terminal;
