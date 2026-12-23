@@ -77,9 +77,20 @@ impl Term {
     /// `start`번째 글자 뒤에 나올 때까지 기다린다
     #[track_caller]
     fn wait_from(&mut self, start: usize, t: &str) {
+        self.until(t, |out| out[start..].contains(t) || plain(&out[start..]).contains(&t.replace(' ', "")));
+    }
+
+    /// 커서가 보이거나 숨을 때까지 기다린다. Windows는 켜질 때 스스로 한 번 보여 주므로 마지막 것을 본다
+    #[track_caller]
+    fn caret(&mut self, shown: bool) {
+        self.until("커서", |out| (out.rfind("\x1b[?25h") > out.rfind("\x1b[?25l")) == shown);
+    }
+
+    #[track_caller]
+    fn until(&mut self, what: &str, ok: impl Fn(&str) -> bool) {
         let end = Instant::now() + Duration::from_secs(40);
-        while !self.out[start..].contains(t) && !plain(&self.out[start..]).contains(&t.replace(' ', "")) {
-            assert!(Instant::now() < end, "40초 안에 “{t}”가 나오지 않음\n{:?}", self.out);
+        while !ok(&self.out) {
+            assert!(Instant::now() < end, "40초 안에 “{what}”가 나오지 않음\n{:?}", self.out);
             let Ok(b) = self.from.recv_timeout(Duration::from_millis(100)) else { continue };
             let s = String::from_utf8_lossy(&b).into_owned();
             // 커서 자리, 키보드 확장, 터미널의 종류
@@ -131,17 +142,19 @@ fn typing_goes_into_the_code() {
     t.wait("README.md");
     t.send("\x1b[<0;6;8M\x1b[<0;6;8m");
     t.wait("# shop");
-    assert!(!t.out.contains("\x1b[?25h"), "고치기 전에는 커서가 없다\n{:?}", t.out);
+    t.caret(false);
     t.send("\x1b[<0;150;4M\x1b[<0;150;4m");
     t.wait("고치는 중");
-    t.wait_from(0, "\x1b[?25h");
+    t.caret(true);
     t.send("q한");
     t.wait("q한");
-    t.send("\x1b[200~붙\r임\x1b[201~");
+    // Windows의 터미널은 붙여넣은 글을 키로 친 것처럼 보낸다
+    t.send(if cfg!(windows) { "붙\r임" } else { "\x1b[200~붙\r임\x1b[201~" });
     t.wait("임");
     // 커서를 없애면 원래 줄로 돌아온다
     t.send("\x1b");
     t.wait("q 끝내기");
+    t.caret(false);
     assert_eq!(std::fs::read_to_string(r.root.join("README.md")).unwrap(), "# shop\n");
     t.send("q");
     t.wait("\x1b[?1049l");
