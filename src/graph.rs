@@ -290,4 +290,15 @@ mod tests {
             ["● c0", "│ ● c1", "● │ c2", "│ ● c3", "●─╯ c4"]
         );
     }
+
+    #[test]
+    fn only_three_or_more_commits_are_folded() {
+        let open = HashSet::new();
+        let c = commits(&[("a", "b"), ("b", "c"), ("c", "d"), ("d", "")]);
+        assert_eq!(draw(&lines(&c, &[], &HashSet::new(), &open)), ["● c0", "● c1", "● c2", "● c3"]);
+        // 접은 뒤에도 같은 줄에서 이어진다
+        let c = commits(&[("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "f"), ("f", "")]);
+        let named = HashSet::from(["e"]);
+        assert_eq!(draw(&lines(&c, &[], &named, &open)), ["● c0", "┊ ~3", "● c4", "● c5"]);
+    }
 }

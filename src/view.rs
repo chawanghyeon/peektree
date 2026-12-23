@@ -616,7 +616,7 @@ mod tests {
         for l in w.wanted() {
             w.loaded(&l.path, l.want, Ok(file([5, 50, 50][l.index])));
         }
-        assert_eq!(w.top.0, 1);
+        assert_eq!(w.top, (1, 51), "이름 한 줄과 코드 50줄 아래의 빈 줄");
         assert_eq!(w.piece(1, w.top.1), Piece::Blank);
     }
 

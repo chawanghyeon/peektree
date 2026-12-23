@@ -459,3 +459,33 @@ fn a_use_that_is_gone_shows_only_its_line() {
     assert!(l.contains("❯     7  "), "{l}");
     assert!(!l.contains("v7 "), "{l}");
 }
+
+#[test]
+fn what_is_chosen_or_under_the_mouse_is_bright() {
+    let r = Repo::new();
+    git(&r.root, &["switch", "-qc", "work"]);
+    commit(&r.root, "첫 작업");
+    commit(&r.root, "둘째 작업");
+    let mut s = Screen::open(&r.root);
+    // 고른 메뉴만 뒤집힌 색이다
+    s.click("전체 파일");
+    assert_eq!(s.color("전체 파일", true), (theme::BG, theme::INK));
+    assert_eq!(s.color("Git", true).0, theme::SOFT);
+    // 키보드로 고른 줄
+    s.key(KeyCode::Down, NONE);
+    assert_eq!(s.color("▸ docs", true).1, theme::HOVER);
+    assert_eq!(s.color("▸ src", true).1, theme::SIDE);
+    // 커밋은 제목에 마우스가 있어도 아랫줄까지 함께 밝고, 다른 커밋은 그대로다
+    s.key(KeyCode::Char('5'), NONE);
+    let (x, y) = s.at("첫 작업", true).unwrap();
+    for row in [y, y + 1] {
+        s.mouse(MouseEventKind::Moved, (x, row), NONE);
+        s.draw();
+        let bg = |y: u16| s.buf[(x, y)].bg;
+        assert_eq!([bg(y), bg(y + 1)], [theme::HOVER; 2]);
+        assert_eq!(s.color("둘째 작업", true).1, theme::SIDE);
+    }
+    // 눌렀거나 굴렸으면 화면을 다시 그린다
+    let wheel = crossterm::event::MouseEvent { kind: MouseEventKind::ScrollDown, column: x, row: y, modifiers: NONE };
+    assert!(s.ui.event(&mut s.app, Event::Mouse(wheel)));
+}

@@ -331,4 +331,20 @@ mod tests {
         std::fs::create_dir(root.join("docs")).unwrap();
         assert!(w.files(&root, ["docs/c.md"].into_iter()));
     }
+
+    /// `feat/one`처럼 폴더 안에 있는 브랜치가 바뀐 것도 안다
+    #[test]
+    fn a_branch_in_a_folder_is_noticed() {
+        let d = tempfile::tempdir().unwrap();
+        let common = git::canon(d.path()).join(".git");
+        std::fs::create_dir_all(common.join("refs/heads/feat")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut w = Watch::new(&common, How::Folders, move |x| drop(tx.send(x)));
+        w.roots(&[]);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        while rx.try_recv().is_ok() {}
+        w.taken(&Dirty::Repo);
+        std::fs::write(common.join("refs/heads/feat/one"), "1").unwrap();
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(Dirty::Repo));
+    }
 }

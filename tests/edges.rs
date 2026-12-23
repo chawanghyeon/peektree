@@ -320,6 +320,19 @@ fn without_notices_it_reads_again_by_itself() {
     until(&mut s, "새 브랜치", |s| s.text().contains("브랜치 2"));
 }
 
+/// 나중에 생긴 워크트리에서 고친 것도 안다
+#[test]
+fn a_worktree_born_later_is_watched_too() {
+    let r = Repo::new();
+    let mut s = Screen::sized(&r.root, 160, 40, true);
+    let t = r.tree("born");
+    until(&mut s, "새 워크트리", |s| s.text().contains("워크트리 2"));
+    // 처음 읽은 뒤의 수정이어야 살피고 있는지 안다
+    until(&mut s, "첫 상태", |s| row(s, "  born ").contains("미커밋 없음"));
+    write(&t, "one.py", "a = 1\n");
+    until(&mut s, "새 워크트리의 파일", |s| row(s, "  born ").contains("1개"));
+}
+
 #[test]
 fn losing_the_notices_is_told_once() {
     let r = Repo::new();
@@ -485,8 +498,10 @@ fn the_marked_line_follows_edits() {
     for t in ["전체 파일", "▸ src", "▸ app", "main.py"] {
         s.click(t);
     }
+    s.click("▾ src");
     s.jump("named(a)");
     s.sees("util.py  1번 줄");
+    assert!(s.at("util.py", true).is_some(), "정의가 있는 파일의 폴더가 펼쳐진다");
     write(&r.root, "src/app/util.py", "new = 0\nnew = 1\ndef named(x):\n    return x\n");
     reread_tree(&mut s, &r.root);
     s.sees("util.py  3번 줄");

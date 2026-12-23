@@ -1094,6 +1094,20 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_shows_the_place() {
+        let at = |at, all| {
+            let mut b = Buffer::empty(Rect::new(0, 0, 1, 10));
+            let drawn = bar(&mut b, Rect::new(0, 0, 1, 10), at, all, theme::BG);
+            (drawn, (0..10).filter(|&y| b[(0, y)].bg == theme::THUMB).collect::<Vec<_>>())
+        };
+        assert_eq!(at(0, 10), (false, vec![]), "다 보이면 그리지 않는다");
+        assert_eq!(at(0, 50), (true, vec![0, 1]));
+        assert_eq!(at(1, 50), (true, vec![1, 2]), "맨 위가 아니면 조금은 내려와 있다");
+        assert_eq!(at(40, 50), (true, vec![8, 9]));
+        assert_eq!(at(9_990, 10_000), (true, vec![9]));
+    }
+
+    #[test]
     fn text_stops_at_the_edge() {
         let mut b = Buffer::empty(Rect::new(0, 0, 6, 1));
         assert_eq!(put(&mut b, 0, 0, 4, "a가나", Style::new()), 3, "반쪽 글자는 놓지 않는다");
