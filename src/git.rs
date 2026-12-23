@@ -3,13 +3,26 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 pub type Res<T> = Result<T, String>;
 
+/// 부를 git. macOS의 /usr/bin/git은 부를 때마다 진짜 git을 다시 찾아 두 배 넘게 걸리므로
+/// 한 번만 묻고 진짜 git을 바로 부른다
+pub fn program() -> &'static Path {
+    static GIT: OnceLock<PathBuf> = OnceLock::new();
+    GIT.get_or_init(|| {
+        let real = cfg!(target_os = "macos").then(|| Command::new("git").arg("--exec-path").output().ok()).flatten();
+        real.map(|o| Path::new(text(o.stdout).trim_end()).join("git"))
+            .filter(|p| p.is_absolute() && p.is_file())
+            .unwrap_or_else(|| "git".into())
+    })
+}
+
 /// git에 넘길 명령. 저장소의 잠금 파일을 만들지 않게 해 에이전트의 작업을 방해하지 않는다.
 pub fn command(dir: &Path) -> Command {
-    let mut c = Command::new("git");
+    let mut c = Command::new(program());
     // fsmonitor가 켜져 있으면 상태를 볼 때마다 워크트리마다 감시 프로그램이 새로 뜬다
     c.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"])
         .current_dir(dir)
