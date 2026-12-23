@@ -117,6 +117,8 @@ pub struct Worktree {
     pub main: bool,
     pub bare: bool,
     pub status: Option<Status>,
+    /// 폴더를 살피기 시작한 때의 커밋
+    pub watched: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -578,6 +580,11 @@ impl<'a> FromIterator<&'a str> for Paths {
         let ends = ends.collect();
         Self { text: text.into(), ends }
     }
+}
+
+/// git이 관리하는 파일. 폴더를 뒤지지 않아 `files`보다 열 배쯤 빠르다
+pub fn tracked(dir: &Path) -> Res<Paths> {
+    Ok(zero(&text(run(dir, &["ls-files", "-z", "--cached"])?)).collect())
 }
 
 /// 읽을 수 있는 모든 파일. `rev`가 없으면 워크트리의 지금 파일이고, 새 파일은 넣고 지운 파일은 뺀다.

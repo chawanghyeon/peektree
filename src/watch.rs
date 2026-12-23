@@ -127,6 +127,28 @@ impl Watch {
         }
     }
 
+    /// 워크트리의 폴더를 살핀다. 그 상태를 읽기 전에 불러야 읽은 뒤에 바뀐 것을 놓치지 않는다.
+    /// 알림을 받지 못하면 참, 폴더 목록을 읽지 못하면 `None`
+    pub fn tree(watch: &Mutex<Self>, root: &Path) -> Option<bool> {
+        {
+            let w = watch.lock().unwrap_or_else(PoisonError::into_inner);
+            if !w.by_folder() {
+                return Some(w.poll);
+            }
+            let mut s = lock(&w.shared);
+            s.roots.insert(root.into());
+            s.gits.extend(git_dir(root).map(|g| (g, root.into())));
+        }
+        let all = git::tracked(root).ok()?;
+        let mut w = watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if let (Some(e), Some(g)) = (&mut w.ears, git_dir(root)) {
+            let ok = e.git(g);
+            w.poll |= !ok;
+        }
+        w.files(root, all.iter());
+        Some(w.poll)
+    }
+
     /// 파일이 들어 있는 폴더를 하나씩 살핀다. 새로 살피기 시작한 폴더가 있으면 참
     pub fn files<'a>(&mut self, root: &Path, files: impl Iterator<Item = &'a str>) -> bool {
         let Some(e) = &mut self.ears else { return false };
@@ -193,8 +215,12 @@ mod ears {
         pub fn roots(&mut self, common: &Path, _: &[PathBuf]) -> bool {
             let mut all: Vec<(PathBuf, bool)> = vec![(common.into(), false), (common.join("worktrees"), false)];
             all.extend(["refs", "logs", "modules"].map(|d| (common.join(d), true)));
-            all.extend(lock(&self.shared).gits.keys().map(|d| (d.clone(), false)));
             all.into_iter().fold(true, |ok, (p, deep)| git(&self.fd, &self.shared, p, deep) && ok)
+        }
+
+        /// 워크트리마다 따로 있는 git 폴더를 살핀다. 거절당하면 거짓
+        pub fn git(&mut self, dir: PathBuf) -> bool {
+            git(&self.fd, &self.shared, dir, false)
         }
 
         /// 새로 살피기 시작한 폴더가 있는지와, 거절당하지 않았는지
@@ -365,6 +391,10 @@ mod ears {
                 }
             }
             ok
+        }
+
+        pub fn git(&mut self, _: PathBuf) -> bool {
+            true
         }
 
         pub fn folders<'a>(&mut self, _: &Path, _: impl Iterator<Item = &'a Path>) -> (bool, bool) {

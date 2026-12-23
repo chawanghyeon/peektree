@@ -341,6 +341,26 @@ fn a_worktree_born_later_is_watched_too() {
     until(&mut s, "새 워크트리의 파일", |s| files(s) == Some(1));
 }
 
+/// 다른 커밋으로 옮겨서 생긴 폴더 안을 고친 것도 안다
+#[test]
+fn a_folder_that_came_with_another_commit_is_watched_too() {
+    let r = Repo::new();
+    git(&r.root, &["switch", "-qc", "work"]);
+    write(&r.root, "came/deep/one.py", "a = 1\n");
+    commit(&r.root, "새 폴더");
+    git(&r.root, &["switch", "-q", "main"]);
+    let mut s = Screen::sized(&r.root, 160, 40, true);
+    git(&r.root, &["switch", "-q", "work"]);
+    let head = |s: &Screen| s.app.trees[0].head.clone();
+    let was = head(&s);
+    until(&mut s, "옮긴 커밋", |s| head(s) != was);
+    // 옮긴 뒤의 다시 읽기가 끝나야 살피고 있는지 안다
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    s.settle();
+    write(&r.root, "came/deep/one.py", "a = 2\n");
+    until(&mut s, "새 폴더의 수정", |s| s.count("미커밋") == Some(1));
+}
+
 /// 이미 목록에서 빠진 워크트리의 알림이 늦게 와도 아무 일이 없다
 #[test]
 fn a_late_notice_of_a_removed_worktree_is_ignored() {

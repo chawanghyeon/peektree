@@ -455,17 +455,29 @@ impl App {
                 );
             }
             Dirty::Tree(p) => {
-                let Some(t) = self.trees.iter().find(|t| t.path == p) else {
+                let Some(t) = self.trees.iter_mut().find(|t| t.path == p) else {
                     self.wakes.remove(&Dirty::Tree(p));
                     return;
                 };
                 let head = t.head.clone();
+                // 처음이거나 커밋을 옮겼으면 새로 생긴 폴더를 살핀다
+                let watch = self.watch.clone().filter(|_| t.watched.as_ref() != Some(&head));
+                if watch.is_some() {
+                    t.watched = Some(head.clone());
+                }
                 self.job(
                     false,
-                    move || (git::summary(&p, &head), p),
-                    move |app, (s, p)| {
+                    move || {
+                        let watched = watch.map_or(Some(false), |w| Watch::tree(&w, &p));
+                        (git::summary(&p, &head), p, watched)
+                    },
+                    move |app, (s, p, watched)| {
                         app.set_status(&p, s);
+                        if let Some(t) = app.trees.iter_mut().find(|t| t.path == p && watched.is_none()) {
+                            t.watched = None;
+                        }
                         done(app, Dirty::Tree(p));
+                        app.watched(watched == Some(true));
                     },
                 );
             }
@@ -483,7 +495,7 @@ impl App {
         for t in &mut list {
             let o = old.remove(&t.path);
             let moved = o.as_ref().is_none_or(|o| o.head != t.head);
-            t.status = o.and_then(|o| o.status);
+            (t.status, t.watched) = o.map_or((None, None), |o| (o.status, o.watched));
             if moved {
                 read.push(t.path.clone());
             }
@@ -500,14 +512,9 @@ impl App {
             self.job(
                 false,
                 move || {
-                    lock(&w).roots(&paths);
-                    if lock(&w).by_folder() {
-                        for p in &paths {
-                            let l = git::files(p, None).unwrap_or_default();
-                            lock(&w).files(p, l.iter());
-                        }
-                    }
-                    lock(&w).poll
+                    let mut w = lock(&w);
+                    w.roots(&paths);
+                    w.poll
                 },
                 |app, poll| app.watched(poll),
             );
