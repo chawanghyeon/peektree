@@ -4,7 +4,7 @@ use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, short};
 use crate::diff::{Doc, NONE, Row};
 use crate::edit::Go;
 use crate::git::Kind;
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, squeeze, width};
@@ -32,8 +32,10 @@ struct Span {
 /// 그림을 놓을 칸이라는 표시. 다른 것이 덮어 그리면 사라진다
 const SPOT: &str = "\u{f0000}";
 
-/// 메뉴의 폭. 왼쪽 한 칸은 지금 메뉴라는 표시다
-pub const MENU: u16 = 7;
+/// 글자로 된 메뉴의 폭. 왼쪽 한 칸은 지금 메뉴라는 표시다
+const MENU: u16 = 7;
+/// 네 칸에 두 줄짜리 그림으로 된 메뉴의 폭과, 다섯 개가 다 들어가는 줄 수
+const ICONS: (u16, u16) = (5, 10);
 /// 목록의 폭. 좁은 창에서는 메뉴와 합쳐 반을 넘지 않는다
 const LIST: u16 = 36;
 
@@ -43,6 +45,8 @@ pub struct Ui {
     wide: u16,
     /// 목록을 접고 메뉴만 남겼는지
     shut: bool,
+    /// 메뉴의 폭
+    pub bar: u16,
     hots: Vec<(Rect, Hot)>,
     code: Vec<Span>,
     side: Rect,
@@ -114,18 +118,24 @@ impl Ui {
             put(buf, a.x, a.y, a.right(), "창을 더 크게 해 주세요", fg(theme::SOFT));
             return None;
         }
-        let w = if self.shut { 0 } else { LIST.min(a.width / 2 - MENU) };
-        let left = a.x + MENU;
+        let icons = self.pictures.is_some() && a.height > ICONS.1;
+        self.bar = if icons { ICONS.0 } else { MENU };
+        let w = if self.shut { 0 } else { LIST.min(a.width / 2 - self.bar) };
+        let left = a.x + self.bar;
         self.side = Rect::new(left, a.y, w, a.height - 1);
         self.list = Rect::new(left, a.y + 1, w, a.height - 2);
-        self.body = Rect::new(left + w, a.y + 1, a.width - MENU - w, a.height - 2);
+        self.body = Rect::new(left + w, a.y + 1, a.width - self.bar - w, a.height - 2);
         paint(buf, self.side, theme::SIDE);
-        self.menu(app, buf);
+        paint(buf, Rect::new(a.x, a.y, self.bar, a.height - 1), theme::HEAD_BG);
+        let named = if icons { self.icons(app, buf) } else { self.menu(app, buf) };
         if !self.shut {
             self.head(app, buf);
         }
         self.list(app, buf);
         self.title(app, buf);
+        if let Some((y, name)) = named {
+            put(buf, left, y, a.right(), &format!(" {name} "), fg(theme::STRONG).bg(theme::ON));
+        }
         self.code(app, buf);
         self.foot(app, buf);
         self.uses(app, buf);
@@ -165,10 +175,46 @@ impl Ui {
         self.popup.is_none() && self.mouse.is_some_and(|m| r.contains(m.into()))
     }
 
-    /// 왼쪽 끝에 메뉴를 세로로 놓고, 이름 아래에 개수를 둔다
-    fn menu(&mut self, app: &App, buf: &mut Buffer) {
+    /// 왼쪽 끝에 메뉴를 그림으로 놓는다. 마우스가 올라간 메뉴의 줄과 이름을 답한다
+    fn icons(&mut self, app: &App, buf: &mut Buffer) -> Option<(u16, &'static str)> {
+        let mut named = None;
+        for (i, t) in app.tabs().into_iter().enumerate() {
+            let (name, icon) = match t {
+                Tab::Git => ("Git", "git"),
+                Tab::Files => ("파일", "files"),
+                Tab::All => ("diff", "diff"),
+                Tab::Changes if !app.cur.id.live() => ("변경", "edit"),
+                // 커밋하지 않은 변경이 있으면 점이 찍힌 그림을 쓴다
+                Tab::Changes if app.cur.changes.ok().is_some_and(|c| !c.is_empty()) => ("미커밋", "dot"),
+                Tab::Changes => ("미커밋", "edit"),
+                Tab::Commits => ("커밋", "commit"),
+            };
+            let r = Rect::new(buf.area.x, buf.area.y + i as u16 * 2, self.bar, 2);
+            let (on, over) = (t == app.tab, self.over(r));
+            if on {
+                paint(buf, r, theme::SIDE);
+            }
+            for y in r.top()..r.bottom() {
+                if on {
+                    glyph(buf, r.x, y, "▌", 1, fg(theme::POINTER));
+                }
+                for x in r.x + 1..r.right() {
+                    buf[(x, y)].set_symbol(SPOT);
+                }
+            }
+            let icon = icons::line(&format!("menu-{icon}{}", if on || over { "-on" } else { "" }));
+            self.spots.push((r.x + 1, r.y, icon));
+            self.hots.push((r, Hot::Tab(t)));
+            if over {
+                named = Some((r.y, name));
+            }
+        }
+        named
+    }
+
+    /// 왼쪽 끝에 메뉴를 세로로 놓고, 이름 아래에 개수를 둔다. 이름이 늘 보이므로 따로 답하지 않는다
+    fn menu(&mut self, app: &App, buf: &mut Buffer) -> Option<(u16, &'static str)> {
         let a = buf.area;
-        paint(buf, Rect::new(a.x, a.y, MENU, a.height - 1), theme::HEAD_BG);
         let mut y = a.y;
         for t in app.tabs() {
             let (name, n) = match (t, &app.cur.id) {
@@ -180,7 +226,7 @@ impl Ui {
                 (Tab::Changes, _) => ("미커밋", app.cur.changes.ok().map(Vec::len)),
                 (Tab::Commits, _) => ("커밋", app.cur.commits.ok().map(Vec::len)),
             };
-            let r = Rect::new(a.x, y, MENU, 1 + u16::from(n.is_some())).intersection(buf.area);
+            let r = Rect::new(a.x, y, self.bar, 1 + u16::from(n.is_some())).intersection(buf.area);
             let on = t == app.tab;
             let style = if on {
                 bold(theme::STRONG)
@@ -202,6 +248,7 @@ impl Ui {
             self.hots.push((r, Hot::Tab(t)));
             y += r.height;
         }
+        None
     }
 
     /// 메뉴를 고른다. 지금 메뉴를 다시 고르면 목록을 접고, 접혀 있으면 펼친다

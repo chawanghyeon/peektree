@@ -152,8 +152,9 @@ fn pictures_go_to_a_terminal_that_can_draw_them() {
     for (kinds, drawn) in [("\x1b[6;30;12t\x1b[?62;4;22c", true), ("\x1b[?62;22c", false)] {
         let mut t = Term::open(&r.root);
         t.kinds = kinds;
-        t.wait("Git");
-        t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
+        t.wait("워크트리");
+        // 그림 메뉴는 하나가 두 줄이다
+        t.send(if drawn { "\x1b[<0;3;3M\x1b[<0;3;3m" } else { "\x1b[<0;3;2M\x1b[<0;3;2m" });
         t.wait("README.md");
         // 두 칸의 크기에 맞춘다
         assert_eq!(t.out.contains("\x1bP0;1q\"1;1;24;30"), drawn, "{:?}", t.out);

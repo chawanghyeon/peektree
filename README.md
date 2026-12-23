@@ -35,7 +35,7 @@ peektree
 | Cmd+클릭 (Windows, WSL은 Ctrl+클릭) | 정의로 이동, 정의에서는 사용하는 곳 |
 | Ctrl+P | 파일 찾기 |
 | 오른쪽 클릭, Backspace, Alt+← | 뒤로 |
-| Tab, 1~5 | 메뉴 바꾸기. 지금 메뉴를 다시 고르면 목록 접기 |
+| Tab, 1~5 | 메뉴 바꾸기(Git, 파일, diff, 미커밋, 커밋). 지금 메뉴를 다시 고르면 목록 접기 |
 | ↑ ↓ ← → Enter | 목록에서 옮기고, 접고 펼치고, 고르기 |
 | Space, PageUp, PageDown, Home, End, J, K | 코드 넘기기 |
 | Q, Ctrl+C | 끝내기 |
@@ -62,7 +62,7 @@ peektree
 - WSL에서는 저장소를 `/mnt/c`가 아니라 WSL 안에 두는 편이 좋습니다. `/mnt/c`에서는 변경 알림이 오지 않아 몇 초마다 다시 읽습니다.
 - 가상환경이 없는 워크트리는 메인 폴더의 `.venv`로 외부 패키지를 찾습니다.
 - 글꼴은 터미널 설정을 따릅니다. D2Coding을 권합니다.
-- 트리의 그림은 sixel이나 kitty 방식으로 그림을 그리는 터미널(Windows Terminal 1.22 이상, WezTerm, Ghostty, kitty 등)에서 나옵니다. 나머지 터미널과 Windows용 peektree에서는 색 네모가 파일 종류를 알려 줍니다.
+- 트리의 그림은 sixel이나 kitty 방식으로 그림을 그리는 터미널(Windows Terminal 1.22 이상, WezTerm, Ghostty, kitty 등)에서 나옵니다. 나머지 터미널과 Windows용 peektree에서는 색 네모가 파일 종류를 알려 주고, 메뉴는 글자로 나옵니다.
 
 ## 그림의 출처
 

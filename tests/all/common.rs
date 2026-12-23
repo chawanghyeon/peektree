@@ -4,7 +4,7 @@
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use peektree::app::{App, Msg};
-use peektree::ui::{MENU, Ui};
+use peektree::ui::Ui;
 use peektree::watch::How;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -116,7 +116,7 @@ pub struct Screen {
     pub caret: Option<(u16, u16)>,
 }
 
-/// 칸에 보이는 글자. sixel 그림은 두 칸을 차지하는 빈칸으로 본다
+/// 칸에 보이는 글자. sixel 그림은 빈칸으로 본다
 fn shown(c: &str) -> &str {
     if c.starts_with('\u{1b}') { "  " } else { c }
 }
@@ -184,13 +184,13 @@ impl Screen {
     /// 왼쪽 목록의 줄들. 메뉴와 맨 위의 이름은 뺀다
     pub fn list(&self) -> Vec<String> {
         let end = self.buf.area.width - self.app.shape.width - 1;
-        (1..self.buf.area.height - 1).map(|y| self.cut(MENU..end, y)).collect()
+        (1..self.buf.area.height - 1).map(|y| self.cut(self.ui.bar..end, y)).collect()
     }
 
     /// 목록 맨 위의 이름. 지금 보고 있는 워크트리나 브랜치다
     pub fn head(&self) -> String {
         let end = self.buf.area.width - self.app.shape.width - 1;
-        self.cut(MENU..end, 0).trim_end_matches('⌕').trim().into()
+        self.cut(self.ui.bar..end, 0).trim_end_matches('⌕').trim().into()
     }
 
     /// Git 목록의 묶음 이름 오른쪽 끝에 놓인 개수
@@ -215,12 +215,12 @@ impl Screen {
 
     /// 왼쪽 끝의 메뉴가 놓인 줄
     fn menu_at(&self, name: &str) -> Option<u16> {
-        (0..self.buf.area.height - 1).find(|y| self.cut(1..MENU, *y) == name)
+        (0..self.buf.area.height - 1).find(|y| self.cut(1..self.ui.bar, *y) == name)
     }
 
     /// 메뉴 이름 아래의 개수
     pub fn count(&self, name: &str) -> Option<usize> {
-        self.cut(1..MENU, self.menu_at(name)? + 1).replace(',', "").parse().ok()
+        self.cut(1..self.ui.bar, self.menu_at(name)? + 1).replace(',', "").parse().ok()
     }
 
     #[track_caller]

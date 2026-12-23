@@ -1,10 +1,13 @@
 //! 트리의 폴더와 파일 앞에 놓이는 그림과, 그림을 못 그리는 터미널의 색 네모
 
 use crate::common::{Repo, Screen, git, row, write};
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
+use peektree::app::Tab;
 use peektree::picture::Pictures;
 use peektree::theme;
+use peektree::watch::Dirty;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 /// 그림을 못 그리면 파일 종류를 색 네모로, 폴더를 굵은 이름으로 알린다
@@ -32,7 +35,7 @@ fn drawn(at: &std::path::Path, said: &[u8]) -> Screen {
     let mut s = Screen::raw(at, 160, 40, None);
     s.ui.pictures = Pictures::new(said, None);
     s.settle();
-    s.menu("파일");
+    s.key(KeyCode::Char('2'), KeyModifiers::NONE);
     s
 }
 
@@ -75,10 +78,10 @@ fn a_picture_that_leaves_is_wiped() {
     let old = s.buf.clone();
     s.draw();
     assert_eq!(sent(&old, &s.buf), [], "그대로인 그림은 다시 보내지 않는다");
-    s.menu("커밋");
+    s.key(KeyCode::Char('5'), KeyModifiers::NONE);
     let sent = sent(&old, &s.buf);
     assert!(sent.contains(&(x, y)) && sent.contains(&(x + 1, y)), "{sent:?}");
-    assert!(!s.buf.content.iter().any(|c| c.symbol().contains("\x1bP")));
+    assert!(!(5..160).any(|x| (0..40).any(|y| s.buf[(x, y)].symbol().contains("\x1bP"))));
 }
 
 /// 떠 있는 창이 그림을 반만 가려도 창 위로 비치지 않는다
@@ -114,8 +117,8 @@ fn kitty_pictures_are_sent_once() {
     let Color::Rgb(r, g, b) = id else { panic!("{id:?}") };
     let id = u32::from_be_bytes([0, r, g, b]);
     assert_eq!(out.matches(&format!("a=T,U=1,q=2,i={id},")).count(), 1, "{out:?}");
-    s.menu("Git");
-    s.menu("파일");
+    s.key(KeyCode::Char('1'), KeyModifiers::NONE);
+    s.key(KeyCode::Char('2'), KeyModifiers::NONE);
     assert_eq!(s.ui.pictures.as_mut().unwrap().take(), "");
 }
 
@@ -126,7 +129,7 @@ fn the_git_list_has_bands_and_pictures() {
     git(&r.root, &["branch", "work"]);
     r.tree("aa");
     let mut s = drawn(&r.root, SIXEL);
-    s.menu("Git");
+    s.key(KeyCode::Char('1'), KeyModifiers::NONE);
     let left = |s: &Screen, n: &str| s.at(n, true).unwrap_or_else(|| panic!("{n}이 없음\n{}", s.text()));
     let is = |s: &Screen, n: &str| s.buf[picture(s, n)].symbol().to_string();
     for n in ["브랜치", "원격", "커밋 그래프", "워크트리"] {
@@ -143,4 +146,56 @@ fn the_git_list_has_bands_and_pictures() {
     assert_ne!(is(&s, "main"), is(&s, "work"));
     s.misses("●");
     assert_eq!(s.size("브랜치"), Some(2));
+}
+
+/// 그림을 그리는 터미널의 메뉴는 네 칸에 두 줄짜리 그림 다섯 개다. 이름은 마우스를 올리면 나온다
+#[test]
+fn the_menu_is_made_of_pictures() {
+    let r = Repo::new();
+    git(&r.root, &["switch", "-qc", "work"]);
+    let mut s = drawn(&r.root, SIXEL);
+    assert_eq!(s.app.shape.width, 160 - 5 - 36 - 1);
+    let is = |s: &Screen, y: u16| s.buf[(1, y)].symbol().to_string();
+    for y in 0..10 {
+        assert!(is(&s, y).contains("\x1bP0;1q\"1;1;40;20"), "{y}번째 줄");
+    }
+    assert!(!is(&s, 10).contains("\x1bP"));
+    for t in ["Git", "diff", "커밋"] {
+        s.misses(t);
+    }
+    // 커밋하지 않은 변경이 생기면 점이 찍힌다. 개수는 없다
+    let plain = is(&s, 7);
+    write(&r.root, "new.py", "a = 1\n");
+    s.app.dirty(Dirty::Tree(r.root.clone()));
+    s.settle();
+    assert_ne!(is(&s, 7), plain);
+    // 마우스를 올리면 이름이 옆에 나오고, 치우면 사라진다
+    let dark = is(&s, 7);
+    s.mouse(MouseEventKind::Moved, (2, 7), KeyModifiers::NONE);
+    s.settle();
+    s.sees(" 미커밋");
+    assert_ne!(is(&s, 7), dark);
+    s.mouse(MouseEventKind::Moved, (100, 20), KeyModifiers::NONE);
+    s.settle();
+    s.misses("미커밋");
+    // 둘째 줄을 눌러도 메뉴가 바뀌고, 다시 누르면 목록이 접힌다
+    s.left_click((3, 7));
+    assert_eq!(s.app.tab, Tab::Changes);
+    s.left_click((3, 6));
+    assert_eq!(s.app.shape.width, 160 - 5 - 1);
+}
+
+/// 그림 다섯 개가 들어가지 않는 낮은 창에서는 글자 메뉴를 쓴다
+#[test]
+fn a_low_window_keeps_the_menu_in_letters() {
+    let r = Repo::new();
+    let mut s = drawn(&r.root, SIXEL);
+    s.buf.resize(Rect::new(0, 0, 160, 10));
+    s.settle();
+    for t in ["Git", "파일", "diff", "미커밋", "커밋"] {
+        s.sees(t);
+    }
+    s.buf.resize(Rect::new(0, 0, 160, 11));
+    s.settle();
+    s.misses("미커밋");
 }
