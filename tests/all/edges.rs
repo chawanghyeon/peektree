@@ -913,3 +913,24 @@ fn a_change_only_in_the_index_has_no_line_count() {
     s.click("README.md");
     s.sees("내용은 같고, 실행 권한이나 git에 올린 상태만 바뀌었습니다.");
 }
+
+/// 목록의 긴 이름은 가운데를 줄여 끝에서 갈리는 이름을 가려낸다. 커밋 제목은 끝을 줄인다
+#[test]
+fn long_names_keep_their_end() {
+    let r = Repo::new();
+    for end in ["approval", "refusal"] {
+        write(&r.root, &format!("reject_sales_order_request_after_{end}.py"), "x = 1\n");
+    }
+    git(&r.root, &["switch", "-qc", "work"]);
+    commit(&r.root, "아주 길어서 목록에 다 들어가지 않는 커밋의 제목입니다");
+    let mut s = Screen::open(&r.root);
+    s.menu("파일");
+    for end in ["proval.py", "fusal.py"] {
+        let l = s.list().into_iter().find(|l| l.contains(end)).unwrap_or_else(|| panic!("{}", s.text()));
+        assert!(l.contains("reject_sales_order") && l.contains('…'), "{l}");
+    }
+    s.menu("Git");
+    s.click("▸ 커밋 그래프");
+    s.sees("아주 길어서");
+    s.misses("제목입니다");
+}

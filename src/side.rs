@@ -15,6 +15,8 @@ pub struct Seg {
     pub act: Option<Act>,
     /// 고른 줄에서 밝아지는 이름
     pub name: bool,
+    /// 이름이 아니라 문장이라 넘치면 가운데가 아니라 끝을 줄인다
+    pub prose: bool,
     /// 이 글자의 처음 두 칸에 놓는 그림
     pub icon: Option<Icon>,
 }
@@ -32,7 +34,7 @@ pub struct Item {
 }
 
 fn seg(text: impl Into<String>, style: Style) -> Seg {
-    Seg { text: text.into(), style, act: None, name: false, icon: None }
+    Seg { text: text.into(), style, act: None, name: false, prose: false, icon: None }
 }
 
 impl Item {
@@ -47,6 +49,11 @@ impl Item {
 
     fn name(mut self, t: impl Into<String>, s: Style) -> Self {
         self.left.push(Seg { name: true, ..seg(t, s) });
+        self
+    }
+
+    fn prose(mut self, t: impl Into<String>, s: Style) -> Self {
+        self.left.push(Seg { name: true, prose: true, ..seg(t, s) });
         self
     }
 
@@ -150,7 +157,7 @@ impl Tree<'_> {
             for s in &app.refs.stash {
                 let i = Item::new(Act::Open(Id::Stash(s.hash.clone())))
                     .left(indent(1), Style::new())
-                    .name(s.subject.clone(), fg(theme::INK));
+                    .prose(s.subject.clone(), fg(theme::INK));
                 self.out.push(self.when(i, s.files, s.time));
             }
             self.empty(app.refs.stash.is_empty(), "stash가 없습니다");
@@ -325,7 +332,7 @@ impl Tree<'_> {
                     }
                     On::Stash(s) => {
                         i.act = Some(Act::Open(Id::Stash(s.hash.clone())));
-                        self.when(i.name(s.subject.clone(), fg(theme::INK)), s.files, s.time)
+                        self.when(i.prose(s.subject.clone(), fg(theme::INK)), s.files, s.time)
                     }
                 },
                 What::Commit(n) => {
@@ -335,7 +342,7 @@ impl Tree<'_> {
                         let color = if r.kind == RefKind::Remote { theme::REMOTE } else { theme::POINTER };
                         i = i.left(format!("{} ", clip(&r.name, 26)), fg(color));
                     }
-                    self.when(i.name(c.subject.clone(), fg(theme::SOFT)), 0, c.time)
+                    self.when(i.prose(c.subject.clone(), fg(theme::SOFT)), 0, c.time)
                 }
             };
             self.out.push(i);

@@ -7,7 +7,7 @@ use crate::git::Kind;
 use crate::icons::Icon;
 use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
-use crate::text::{self, Text, cells, clip, number, width};
+use crate::text::{self, Text, cells, clip, number, squeeze, width};
 use crate::theme::{self, bold, fg};
 use crate::view::{GUTTER, Mode, Piece, Shape, Slot, View};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -308,7 +308,13 @@ impl Ui {
         for (k, s) in it.left.iter().enumerate() {
             let room = stop.saturating_sub(x) as usize;
             let last = k + 1 == it.left.len();
-            let t = if last || s.name { clip(&s.text, room) } else { s.text.clone() };
+            let t = if s.name && !s.prose {
+                squeeze(&s.text, room)
+            } else if last || s.name {
+                clip(&s.text, room)
+            } else {
+                s.text.clone()
+            };
             let from = x;
             x = put(buf, x, y, stop, &t, style(s));
             if let Some(i) = s.icon.filter(|_| x >= from + 2) {
@@ -375,7 +381,9 @@ impl Ui {
         let Some(v) = &app.view else { return };
         let soft = fg(theme::SOFT);
         let mut tail: Vec<Seg> = vec![];
-        let mut say = |s: String, st: Style| tail.push(Seg { text: s, style: st, act: None, name: false, icon: None });
+        let mut say = |s: String, st: Style| {
+            tail.push(Seg { text: s, style: st, act: None, name: false, prose: false, icon: None })
+        };
         let change = v.sections.first().and_then(|s| s.change.as_ref()).filter(|_| !v.all());
         if let Some(c) = change {
             let k = match c.kind {

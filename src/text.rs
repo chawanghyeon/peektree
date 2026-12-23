@@ -230,6 +230,23 @@ pub fn clip(s: &str, max: usize) -> String {
     out
 }
 
+/// 넘치면 끝을 남기고 가운데를 줄인다. 비슷한 이름은 끝에서 갈리는 일이 많다
+pub fn squeeze(s: &str, max: usize) -> String {
+    if width(s) <= max {
+        return s.to_string();
+    }
+    let (mut from, mut tail) = (s.len(), 0);
+    let all: Vec<Cell> = cells(s).collect();
+    for c in all.iter().rev() {
+        if tail + c.width > max / 3 {
+            break;
+        }
+        (from, tail) = (c.at, tail + c.width);
+    }
+    // 앞부분은 넘치므로 늘 …로 끝난다
+    clip(s, max - tail) + &s[from..]
+}
+
 /// 1234567 → 1,234,567
 pub fn number(n: usize) -> String {
     let s = n.to_string();
@@ -274,6 +291,10 @@ mod tests {
         assert_eq!(wraps("\tabcd", 6), [3]);
         assert_eq!(width("\ta"), 5);
         assert_eq!(clip("가나다라", 5), "가나…");
+        assert_eq!(squeeze("reject_sales_order_request_approval.py", 36), "reject_sales_order_requ…_approval.py");
+        assert_eq!(squeeze("가나다라마바사", 9), "가나다…사");
+        assert_eq!(squeeze("ab.py", 5), "ab.py");
+        assert_eq!([0, 1, 2, 3].map(|n| squeeze("abcdef", n)), ["", "…", "a…", "a…f"]);
     }
 
     #[test]
