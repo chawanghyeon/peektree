@@ -1,16 +1,15 @@
 //! 폴더와 파일 이름에 맞는 그림을 고른다. 그림과 이름표는 Material Icon Theme 5.41.0에서
-//! `icons/make.py`로 만들었다. 라이선스는 `icons/LICENSE`에 있다.
+//! `icons/make.py`로 만들었다. 라이선스는 `icons/LICENSE`에 있다. 메뉴와 Git 목록의 선 그림은
+//! 직접 그린 것이고 `icons/lines.py`로 만들었다.
 
 use ratatui::style::Color;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// 그림 한 변의 픽셀 수
-pub const SIZE: usize = 40;
-
 static IMAGES: &[u8] = include_bytes!("icons/images.bin");
+static LINES: &[u8] = include_bytes!("icons/lines.bin");
 
-/// 테마의 몇 번째 그림인지
+/// 몇 번째 그림인지
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Icon(u16);
 
@@ -18,6 +17,10 @@ struct Image {
     /// 그림을 못 그릴 때 쓰는 색
     color: Color,
     rgba: &'static [u8],
+    /// 한 변의 픽셀 수
+    size: usize,
+    /// 차지하는 글자 칸과 줄의 수
+    cells: (u16, u16),
 }
 
 #[derive(Default)]
@@ -28,6 +31,7 @@ struct Theme {
     ends: HashMap<&'static str, Icon>,
     /// 닫힌 그림과 펼친 그림
     folders: HashMap<&'static str, [Icon; 2]>,
+    lines: HashMap<&'static str, Icon>,
 }
 
 static THEME: LazyLock<Theme> = LazyLock::new(|| {
@@ -41,7 +45,7 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
             let (rgba, more) = rest.split_at(l.next().unwrap().parse().unwrap());
             rest = more;
             t.icons.insert(icon, Icon(t.images.len() as u16));
-            t.images.push(Image { color, rgba });
+            t.images.push(Image { color, rgba, size: 40, cells: (2, 1) });
             continue;
         }
         let shut = t.icons[icon];
@@ -54,6 +58,15 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
             }
         }
     }
+    let mut rest = LINES;
+    for l in include_str!("icons/lines.txt").lines() {
+        let (name, n) = l.split_once('\t').unwrap();
+        let (rgba, more) = rest.split_at(n.parse().unwrap());
+        rest = more;
+        t.lines.insert(name, Icon(t.images.len() as u16));
+        let cells = if name.starts_with("menu-") { (4, 2) } else { (2, 1) };
+        t.images.push(Image { color: Color::Reset, rgba, size: 80, cells });
+    }
     t
 });
 
@@ -65,6 +78,16 @@ impl Icon {
     /// zlib으로 줄인 RGBA 픽셀
     pub fn packed(self) -> &'static [u8] {
         THEME.images[self.0 as usize].rgba
+    }
+
+    /// 그림 한 변의 픽셀 수
+    pub fn size(self) -> usize {
+        THEME.images[self.0 as usize].size
+    }
+
+    /// 차지하는 글자 칸과 줄의 수
+    pub fn cells(self) -> (u16, u16) {
+        THEME.images[self.0 as usize].cells
     }
 
     pub fn id(self) -> u16 {
@@ -94,6 +117,11 @@ pub fn folder(path: &str, open: bool) -> Icon {
     let (name, near) = tail(&p);
     let two = t.folders.get(near).or_else(|| t.folders.get(name)).copied();
     two.unwrap_or_else(|| [t.icons["folder"], t.icons["folder-open"]])[usize::from(open)]
+}
+
+/// 메뉴와 Git 목록의 선 그림. 이름은 `icons/lines.py`에 있다
+pub fn line(name: &str) -> Icon {
+    THEME.lines[name]
 }
 
 #[cfg(test)]
@@ -132,9 +160,9 @@ mod tests {
         for i in &THEME.images {
             used += i.rgba.len();
             let px = miniz_oxide::inflate::decompress_to_vec_zlib(i.rgba).unwrap();
-            assert_eq!(px.len(), SIZE * SIZE * 4);
+            assert_eq!(px.len(), i.size * i.size * 4);
             assert!(i.rgba.len() <= 3072, "kitty에 한 번에 보낼 수 없음");
         }
-        assert_eq!(used, IMAGES.len(), "그림과 이름표가 맞지 않음");
+        assert_eq!(used, IMAGES.len() + LINES.len(), "그림과 이름표가 맞지 않음");
     }
 }

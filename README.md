@@ -67,3 +67,5 @@ peektree
 ## 그림의 출처
 
 폴더와 파일 그림은 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) 5.41.0에서 가져왔습니다. MIT 라이선스이고 전문은 [src/icons/LICENSE](src/icons/LICENSE)에 있습니다.
+
+메뉴와 Git 목록의 선 그림은 직접 그렸습니다.

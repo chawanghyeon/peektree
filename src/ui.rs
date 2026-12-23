@@ -59,7 +59,7 @@ pub struct Ui {
     few_colors: bool,
     /// 그림을 그릴 수 있는 터미널에만 있다
     pub pictures: Option<Pictures>,
-    /// 이번 화면에서 그림을 놓을 두 칸의 왼쪽
+    /// 이번 화면에서 그림을 놓을 자리의 왼쪽 위
     spots: Vec<(u16, u16, Icon)>,
     /// Cmd가 눌렸는지 묻는 방법. 터미널은 Cmd를 알려 주지 않는다
     command: Option<fn() -> bool>,
@@ -142,13 +142,21 @@ impl Ui {
     fn pictures(&mut self, buf: &mut Buffer) {
         let Some(p) = &mut self.pictures else { return };
         for &(x, y, icon) in &self.spots {
-            let two = [(x, y), (x + 1, y)];
-            let seen = two.map(|at| buf[at].symbol() == SPOT);
-            for (at, _) in two.iter().zip(seen).filter(|s| s.1) {
-                buf[*at].set_symbol(" ");
-            }
-            if seen == [true, true] {
-                p.put(buf, x, y, icon);
+            let (w, h) = icon.cells();
+            for row in 0..h {
+                let y = y + row;
+                let mut whole = true;
+                for x in x..x + w {
+                    let c = &mut buf[(x, y)];
+                    if c.symbol() == SPOT {
+                        c.set_symbol(" ");
+                    } else {
+                        whole = false;
+                    }
+                }
+                if whole {
+                    p.put(buf, x, y, icon, row);
+                }
             }
         }
     }
