@@ -63,6 +63,7 @@ fn a_worktree_whose_folder_vanished_says_why() {
     s.click("미커밋 1");
     s.click("README.md");
     s.sees("# 또 고침");
+    let id = s.app.cur.id.clone();
     let gone = format!("{} 폴더가 없습니다", s.app.cur.dir.display());
     let short = &*gone.chars().take(20).collect::<String>();
     std::fs::remove_dir_all(&a).unwrap();
@@ -79,7 +80,7 @@ fn a_worktree_whose_folder_vanished_says_why() {
     assert!(row(&s, "❯    aa ").contains(&short[..10]), "{}", s.text());
     // 새로 골라도 메뉴마다 이유가 나온다
     s.click("shop  ");
-    s.app.act(Act::Open(Id::Tree(a)));
+    s.app.act(Act::Open(id));
     s.settle();
     for t in ["2", "3", "4", "5"] {
         s.key(KeyCode::Char(t.chars().next().unwrap()), NONE);
