@@ -530,14 +530,13 @@ pub fn diff(dir: &Path, from: &str, to: Option<&str>) -> Res<Vec<Change>> {
 
 /// 폴더를 파일보다 먼저 두는 순서
 pub fn order(a: &str, b: &str) -> std::cmp::Ordering {
-    let (mut x, mut y) = (a.split('/').peekable(), b.split('/').peekable());
-    loop {
-        let (Some(u), Some(v)) = (x.next(), y.next()) else { return a.cmp(b) };
-        let o = x.peek().is_none().cmp(&y.peek().is_none()).then(u.cmp(v));
-        if o.is_ne() {
-            return o;
-        }
-    }
+    // 파일이 수만 개라 처음 달라지는 자리를 바이트로 바로 찾고, 그 자리의 이름만 견준다
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let from = a[..same].iter().rposition(|c| *c == b'/').map_or(0, |i| i + 1);
+    let name = |p: &'_ [u8]| p[from..].iter().position(|c| *c == b'/').map_or((true, p.len()), |n| (false, from + n));
+    let ((x, i), (y, j)) = (name(a), name(b));
+    x.cmp(&y).then_with(|| a[from..i].cmp(&b[from..j]))
 }
 
 /// 커밋 하나의 변경. 병합 커밋은 첫 부모와 비교한다.
@@ -981,6 +980,33 @@ mod tests {
         let mut v = ["b.py", "a/z.py", "a/b/c.py", "a.py", "a/a.py"];
         v.sort_by(|a, b| order(a, b));
         assert_eq!(v, ["a/b/c.py", "a/a.py", "a/z.py", "a.py", "b.py"]);
+    }
+
+    /// 이름을 하나씩 나눠 견준 순서와 같다
+    #[test]
+    fn the_quick_order_is_the_plain_order() {
+        fn slow(a: &str, b: &str) -> std::cmp::Ordering {
+            let (mut x, mut y) = (a.split('/').peekable(), b.split('/').peekable());
+            loop {
+                let (Some(u), Some(v)) = (x.next(), y.next()) else { return a.cmp(b) };
+                let o = x.peek().is_none().cmp(&y.peek().is_none()).then(u.cmp(v));
+                if o.is_ne() {
+                    return o;
+                }
+            }
+        }
+        let names = ["a", "b", "a.b", "a-b", "a0", "가", "각", "ab"];
+        let mut all: Vec<String> = names.map(String::from).into();
+        for _ in 0..2 {
+            let deeper: Vec<String> = all.iter().flat_map(|d| names.map(|n| format!("{d}/{n}"))).collect();
+            all.extend(deeper);
+        }
+        all.truncate(700);
+        for a in &all {
+            for b in &all {
+                assert_eq!(order(a, b), slow(a, b), "{a} {b}");
+            }
+        }
     }
 
     #[test]
