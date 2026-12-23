@@ -136,7 +136,7 @@ fn a_click_works_and_quitting_gives_the_terminal_back() {
     t.wait("Git");
     assert!(!t.out.contains("\x1b[>1u"), "{:?}", t.out);
     // “파일” 메뉴를 누르고 뗀다
-    t.send("\x1b[<0;3;5M\x1b[<0;3;5m");
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
     t.wait("README.md");
     t.send("q");
     t.wait("\x1b[?1049l");
@@ -154,7 +154,7 @@ fn pictures_go_to_a_terminal_that_can_draw_them() {
         t.kinds = kinds;
         t.wait("워크트리");
         // 그림 메뉴는 하나가 두 줄이다
-        t.send(if drawn { "\x1b[<0;3;3M\x1b[<0;3;3m" } else { "\x1b[<0;3;5M\x1b[<0;3;5m" });
+        t.send(if drawn { "\x1b[<0;3;3M\x1b[<0;3;3m" } else { "\x1b[<0;3;2M\x1b[<0;3;2m" });
         t.wait("README.md");
         // 두 칸의 크기에 맞춘다
         assert_eq!(t.out.contains("\x1bP0;1q\"1;1;24;30"), drawn, "{:?}", t.out);
@@ -171,7 +171,7 @@ fn typing_goes_into_the_code() {
     let r = Repo::new();
     let mut t = Term::open(&r.root);
     t.wait("Git");
-    t.send("\x1b[<0;3;5M\x1b[<0;3;5m");
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
     t.wait("README.md");
     t.send("\x1b[<0;12;5M\x1b[<0;12;5m");
     t.wait("# shop");
@@ -217,7 +217,7 @@ fn edits_and_messages_are_drawn_without_a_key() {
     t.send("\x1b");
     // 바로 이어 보내면 Esc 두 번으로 읽힌다
     t.caret(false);
-    t.send("\x1b[<0;3;5M\x1b[<0;3;5m");
+    t.send("\x1b[<0;3;2M\x1b[<0;3;2m");
     t.wait("README.md");
     write(&r.root, "born.py", "a = 1\n");
     t.wait("born.py");

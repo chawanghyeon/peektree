@@ -33,8 +33,6 @@ const SPOT: &str = "\u{f0000}";
 
 /// 글자로 된 메뉴의 폭. 왼쪽 한 칸은 지금 메뉴라는 표시다
 const MENU: u16 = 7;
-/// 글자로 된 메뉴 하나의 줄 수. 가운데에 이름, 그 아래에 개수를 둔다
-const TALL: u16 = 3;
 /// 네 칸에 두 줄짜리 그림으로 된 메뉴의 폭과, 다섯 개가 다 들어가는 줄 수
 const ICONS: (u16, u16) = (5, 10);
 /// 목록의 폭. 좁은 창에서는 메뉴와 합쳐 반을 넘지 않는다
@@ -213,14 +211,11 @@ impl Ui {
         named
     }
 
-    /// 왼쪽 끝에 메뉴를 세로로 놓고, 이름 아래에 개수를 둔다. 창이 낮으면 빈 줄을 뺀다.
-    /// 이름이 늘 보이므로 따로 답하지 않는다
+    /// 왼쪽 끝에 메뉴를 세로로 놓고, 이름 아래에 개수를 둔다. 이름이 늘 보이므로 따로 답하지 않는다
     fn menu(&mut self, app: &App, buf: &mut Buffer) -> Option<(u16, &'static str)> {
         let a = buf.area;
-        let tabs = app.tabs();
-        let tall = tabs.len() as u16 * TALL < a.height;
         let mut y = a.y;
-        for t in tabs {
+        for t in app.tabs() {
             let (name, n) = match (t, &app.cur.id) {
                 (Tab::Git, _) => ("Git", None),
                 (Tab::Files, _) => ("파일", None),
@@ -230,9 +225,7 @@ impl Ui {
                 (Tab::Changes, _) => ("미커밋", app.cur.changes.ok().map(Vec::len)),
                 (Tab::Commits, _) => ("커밋", app.cur.commits.ok().map(Vec::len)),
             };
-            let h = if tall { TALL } else { 1 + u16::from(n.is_some()) };
-            let r = Rect::new(a.x, y, self.bar, h).intersection(buf.area);
-            let at = r.y + u16::from(tall);
+            let r = Rect::new(a.x, y, self.bar, 1 + u16::from(n.is_some())).intersection(buf.area);
             let on = t == app.tab;
             let style = if on {
                 bold(theme::STRONG)
@@ -247,9 +240,9 @@ impl Ui {
                     glyph(buf, r.x, y, "▌", 1, fg(theme::POINTER));
                 }
             }
-            put(buf, r.x + 1, at, r.right(), name, style);
+            put(buf, r.x + 1, y, r.right(), name, style);
             if let Some(n) = n {
-                put(buf, r.x + 1, at + 1, r.right(), &number(n), fg(if on { theme::INK } else { theme::DIM }));
+                put(buf, r.x + 1, y + 1, r.right(), &number(n), fg(if on { theme::INK } else { theme::DIM }));
             }
             self.hots.push((r, Hot::Tab(t)));
             y += r.height;

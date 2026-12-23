@@ -308,38 +308,6 @@ fn a_click_on_nothing_changes_nothing() {
     assert_eq!(s.text(), seen);
 }
 
-/// 글자로 된 메뉴는 모두 세 줄씩이고 어느 줄을 눌러도 된다. 창이 낮으면 이름과 개수만 붙여 놓는다
-#[test]
-fn letter_menus_are_three_lines_tall_when_they_fit() {
-    let r = Repo::new();
-    git(&r.root, &["switch", "-qc", "work"]);
-    write(&r.root, "README.md", "# 고침\n");
-    let mut s = Screen::open(&r.root);
-    let bar = |s: &Screen| -> Vec<String> {
-        let cut = |l: String| l.chars().skip(1).take(6).collect::<String>().split(' ').next().unwrap().to_string();
-        s.lines().into_iter().take(16).map(cut).collect()
-    };
-    let tall = ["", "Git", "", "", "파일", "", "", "diff", "", "", "미커밋", "1", "", "커밋", "0"];
-    let tabs = [Tab::Git, Tab::Files, Tab::All, Tab::Changes, Tab::Commits];
-    // 맨 아래 한 줄은 키 안내다
-    s.buf.resize(ratatui::layout::Rect::new(0, 0, 160, 16));
-    s.settle();
-    assert_eq!(bar(&s)[..15], tall, "{}", s.text());
-    for (i, t) in tabs.into_iter().enumerate().rev() {
-        for y in 0..3 {
-            s.app.set_tab(if i == 0 { Tab::Files } else { Tab::Git });
-            s.settle();
-            s.left_click((3, i as u16 * 3 + y));
-            assert_eq!(s.app.tab, t, "{y}");
-        }
-    }
-    s.buf.resize(ratatui::layout::Rect::new(0, 0, 160, 15));
-    s.settle();
-    assert_eq!(bar(&s)[..7], ["Git", "파일", "diff", "미커밋", "1", "커밋", "0"], "{}", s.text());
-    s.left_click((3, 1));
-    assert_eq!(s.app.tab, Tab::Files);
-}
-
 /// 지금 메뉴를 다시 고르면 목록이 접혀 코드가 넓어지고, 어느 메뉴든 고르면 펼쳐진다
 #[test]
 fn the_current_menu_again_folds_the_list() {

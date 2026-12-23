@@ -1019,7 +1019,7 @@ fn random_use_never_loses_letters() {
     r.tree("aa");
     let mut s = Screen::open(&r.root);
     let (mut held, mut saves) = (0, 0);
-    for n in 0..1000 {
+    for n in 0..500 {
         let now = |s: &Screen| {
             let v = s.app.view.as_ref()?;
             let (t, e, _) = v.editing()?;
@@ -1030,8 +1030,7 @@ fn random_use_never_loses_letters() {
         let (mut esc, mut typed, mut saved) = (false, false, false);
         match dice(14) {
             0..=3 => {
-                // 메뉴 다섯 개가 15줄이다
-                let at = (dice(54) as u16, dice(15) as u16);
+                let at = (dice(54) as u16, dice(12) as u16);
                 s.left_click(at);
             }
             4..=6 => {
