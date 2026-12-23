@@ -16,12 +16,12 @@ fn b01_02_03_worktrees_are_all_listed_by_last_edit() {
     write(&late, "src/app/util.py", "y = 1\n");
     write(&late, "docs/b.md", "b\n");
     let mut s = Screen::sized(&r.root, 160, 100, false);
-    s.sees("워크트리 61");
+    assert_eq!(s.size("워크트리"), Some(61), "{}", s.text());
     for i in 0..60 {
         s.sees(&format!("t{i:02}"));
     }
     // 메인 폴더가 맨 위, 방금 고친 워크트리가 바로 아래
-    let main = index(&s, "▾ 워크트리 61") + 1;
+    let main = index(&s, "▾ 워크트리") + 1;
     assert_eq!(left(&s, main), "shop");
     assert_eq!(index(&s, "t33"), main + 1);
     // 이름만 보여 준다
@@ -210,11 +210,11 @@ fn b09_edits_appear_and_the_reading_place_stays() {
     // 새 워크트리와 새 커밋
     s.menu("Git");
     r.tree("born");
-    until(&mut s, "새 워크트리", |s| s.text().contains("born") && s.text().contains("워크트리 3"));
+    until(&mut s, "새 워크트리", |s| s.text().contains("born") && s.size("워크트리") == Some(3));
     commit(&t, "에이전트의 커밋");
     until(&mut s, "커밋", |s| s.count("미커밋") == Some(0) && s.count("커밋") == Some(1));
     git(&r.root, &["worktree", "remove", "wt/born"]);
-    until(&mut s, "지운 워크트리", |s| s.text().contains("워크트리 2"));
+    until(&mut s, "지운 워크트리", |s| s.size("워크트리") == Some(2));
 }
 
 #[test]
@@ -319,11 +319,11 @@ fn b14_15_refs_show_counts_distance_and_folder() {
     git(&r.root, &["update-ref", "refs/remotes/origin/main", &hash]);
     git(&r.root, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     let mut s = Screen::open(&r.root);
-    s.sees("브랜치 5");
-    s.sees("원격 1");
-    s.sees("태그 1");
-    s.sees("서브모듈 1");
-    s.sees("▸ 워크트리용 브랜치 2");
+    assert_eq!(s.size("브랜치"), Some(5), "{}", s.text());
+    assert_eq!(s.size("원격"), Some(1), "{}", s.text());
+    assert_eq!(s.size("태그"), Some(1), "{}", s.text());
+    assert_eq!(s.size("서브모듈"), Some(1), "{}", s.text());
+    assert_eq!(s.size("워크트리용 브랜치"), Some(2), "{}", s.text());
     s.misses("worktree-agent-1");
     s.click("▸ feat");
     let l = row(&s, "one");

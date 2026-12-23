@@ -110,11 +110,11 @@ fn arrows_choose_fold_and_open() {
     s.sees("  aa");
     s.key(KeyCode::Up, NONE);
     s.key(KeyCode::Up, NONE);
-    assert!(s.picked().contains("▾ 워크트리 2"));
+    assert!(s.picked().contains("▾ 워크트리"));
     s.key(KeyCode::Right, NONE);
-    assert!(s.picked().contains("▾ 워크트리 2"), "이미 펼쳐져 있다");
+    assert!(s.picked().contains("▾ 워크트리"), "이미 펼쳐져 있다");
     s.key(KeyCode::Left, NONE);
-    assert!(s.picked().contains("▸ 워크트리 2"));
+    assert!(s.picked().contains("▸ 워크트리"));
     s.misses("  aa");
     s.key(KeyCode::Enter, NONE);
     s.sees("  aa");

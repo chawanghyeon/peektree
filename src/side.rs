@@ -29,6 +29,8 @@ pub struct Item {
     /// 파일 트리의 안내선 수
     pub guides: usize,
     pub fresh: bool,
+    /// 옅은 띠로 묶음의 시작을 알리는 줄
+    pub band: bool,
     /// 목록을 내려도 맨 위에 남는 줄
     pub pin: bool,
 }
@@ -118,7 +120,7 @@ pub fn count(c: &Change) -> Vec<Seg> {
 /// `pictures`는 터미널이 그림을 그릴 수 있는지다
 pub fn items(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     match app.tab {
-        Tab::Git => Tree { app, now: (app.now)(), out: vec![], w }.draw(),
+        Tab::Git => Tree { app, now: (app.now)(), out: vec![], w, pictures }.draw(),
         Tab::Files => files(app, pictures),
         Tab::All => all(app, pictures),
         Tab::Changes => changes(app, w, pictures),
@@ -131,6 +133,7 @@ struct Tree<'a> {
     now: i64,
     out: Vec<Item>,
     w: usize,
+    pictures: bool,
 }
 
 impl Tree<'_> {
@@ -140,51 +143,50 @@ impl Tree<'_> {
         let pairs: HashSet<String> = app.paired().into_iter().collect();
         let (pair, own): (Vec<&Ref>, Vec<&Ref>) = app.refs.of(RefKind::Local).partition(|r| pairs.contains(&r.name));
 
-        if self.node(0, "브랜치", "l", &wait(own.len() + pair.len())) {
+        if self.node(0, "git", "브랜치", "l", &wait(own.len() + pair.len())) {
             self.branches(&own);
-            if !pair.is_empty() && self.node(1, "워크트리용 브랜치", "pairs", &number(pair.len())) {
+            if !pair.is_empty() && self.node(1, "folder", "워크트리용 브랜치", "pairs", &number(pair.len())) {
                 for r in pair {
                     self.branch(r, 2, &r.name);
                 }
             }
         }
         let remote: Vec<&Ref> = app.refs.of(RefKind::Remote).collect();
-        if self.node(0, "원격", "r", &wait(remote.len())) {
+        if self.node(0, "cloud", "원격", "r", &wait(remote.len())) {
             self.branches(&remote);
             if remote.is_empty() && app.refs_ready {
                 self.out.push(Item::note("   원격 브랜치가 없습니다"));
             }
         }
         // 비어 있으면 줄을 두지 않는다
-        if !app.refs.stash.is_empty() && self.node(0, "stash", "s", &wait(app.refs.stash.len())) {
+        if !app.refs.stash.is_empty() && self.node(0, "stash", "stash", "s", &wait(app.refs.stash.len())) {
             for s in &app.refs.stash {
-                let i = Item::new(Act::Open(Id::Stash(s.hash.clone())))
-                    .left(indent(1), Style::new())
+                let i = self
+                    .leaf(1, "stash", Act::Open(Id::Stash(s.hash.clone())))
                     .prose(s.subject.clone(), fg(theme::INK));
                 self.out.push(self.when(i, s.files, s.time));
             }
         }
         let tags: Vec<&Ref> = app.refs.of(RefKind::Tag).collect();
-        if !tags.is_empty() && self.node(0, "태그", "t", &wait(tags.len())) {
+        if !tags.is_empty() && self.node(0, "tag", "태그", "t", &wait(tags.len())) {
             for r in &tags {
                 self.branch(r, 1, &r.name);
             }
         }
-        if !app.refs.subs.is_empty() && self.node(0, "서브모듈", "m", &wait(app.refs.subs.len())) {
+        if !app.refs.subs.is_empty() && self.node(0, "module", "서브모듈", "m", &wait(app.refs.subs.len())) {
             for s in &app.refs.subs {
                 let sub = if s.ready { short(&s.hash) } else { "아직 받지 않음" };
                 self.out.push(
-                    Item::new(Act::Open(Id::Submodule(s.path.clone())))
-                        .left(indent(1), Style::new())
+                    self.leaf(1, "module", Act::Open(Id::Submodule(s.path.clone())))
                         .name(s.path.as_str(), fg(theme::INK))
                         .left(format!("  {sub}"), fg(theme::SOFT)),
                 );
             }
         }
-        if self.node(0, "커밋 그래프", "g", "") {
+        if self.node(0, "graph", "커밋 그래프", "g", "") {
             self.graph(&pairs);
         }
-        if self.node(0, "워크트리", "w", &number(app.trees.len())) {
+        if self.node(0, "tree", "워크트리", "w", &number(app.trees.len())) {
             for &i in &app.order {
                 self.worktree(i);
             }
@@ -193,16 +195,27 @@ impl Tree<'_> {
     }
 
     /// 펼치는 줄. 펼쳐져 있으면 참
-    fn node(&mut self, depth: usize, name: &str, key: &str, n: &str) -> bool {
+    fn node(&mut self, depth: usize, icon: &str, name: &str, key: &str, n: &str) -> bool {
         let open = self.app.folds.contains(key);
         let style = if depth == 0 { bold(theme::STRONG) } else { fg(theme::STRONG) };
-        self.out.push(
-            Item::new(Act::Fold(key.into()))
-                .left(format!("{}{}", " ".repeat(depth + 1), if open { "▾ " } else { "▸ " }), fg(theme::INK))
-                .left(name, style)
-                .left(format!(" {n}"), fg(theme::SOFT)),
-        );
+        let mut i = Item { band: depth == 0, ..Item::new(Act::Fold(key.into())) }
+            .left(format!("{}{}", self.gap(depth), if open { "▾ " } else { "▸ " }), fg(theme::INK));
+        if self.pictures {
+            i = i.icon(icons::line(icon));
+        }
+        self.out.push(i.left(name, style).right(n, fg(theme::SOFT)));
         open
+    }
+
+    /// 화살표 앞의 빈칸. 그림이 있으면 띠와 그림이 묶음을 알려 주므로 한 단계 덜 들여쓴다
+    fn gap(&self, depth: usize) -> String {
+        " ".repeat(if self.pictures { depth.max(1) } else { depth + 1 })
+    }
+
+    /// 펼치지 않는 줄. 화살표 자리를 비운다
+    fn leaf(&self, depth: usize, icon: &str, act: Act) -> Item {
+        let i = Item::new(act).left(self.gap(depth) + "  ", Style::new());
+        if self.pictures { i.icon(icons::line(icon)) } else { i }
     }
 
     fn when(&self, i: Item, files: usize, t: i64) -> Item {
@@ -227,7 +240,7 @@ impl Tree<'_> {
                 }
             } else {
                 let key = format!("b:{:?}:{k}", l[0].kind);
-                if self.node(1, k, &key, &number(l.len())) {
+                if self.node(1, "folder", k, &key, &number(l.len())) {
                     for r in l {
                         self.branch(r, 2, &r.name[k.len() + 1..]);
                     }
@@ -238,10 +251,19 @@ impl Tree<'_> {
 
     fn branch(&mut self, r: &Ref, depth: usize, name: &str) {
         let main = self.app.trees.iter().find(|t| t.main).and_then(|t| t.branch.as_ref());
-        let mark = if r.kind == RefKind::Local && main == Some(&r.name) { "● " } else { "  " };
-        let mut i = Item::new(Act::Open(Id::Ref(r.kind, r.name.clone())))
-            .left(format!("{}{mark}", " ".repeat(depth + 1)), fg(theme::INK))
-            .name(name, fg(theme::INK));
+        let here = r.kind == RefKind::Local && main == Some(&r.name);
+        let icon = match r.kind {
+            RefKind::Local if here => "branch-main",
+            RefKind::Local => "branch",
+            RefKind::Remote => "branch-remote",
+            RefKind::Tag => "tag",
+        };
+        let mut i = self.leaf(depth, icon, Act::Open(Id::Ref(r.kind, r.name.clone())));
+        // 그림이 있으면 메인 폴더에 꺼낸 브랜치를 그림의 색으로 알린다
+        if here && !self.pictures {
+            i.left[0].text = self.gap(depth) + "● ";
+        }
+        i = i.name(name, fg(theme::INK));
         if r.kind != RefKind::Tag
             && let Some(&(a, d)) = self.app.ahead.get(&r.hash)
         {
@@ -259,9 +281,7 @@ impl Tree<'_> {
 
     fn worktree(&mut self, i: usize) {
         let t = &self.app.trees[i];
-        let mut o = Item::new(Act::Open(Id::Tree(t.path.clone())))
-            .left(indent(1), Style::new())
-            .name(t.name.clone(), fg(theme::INK));
+        let mut o = self.leaf(1, "folder", Act::Open(Id::Tree(t.path.clone()))).name(t.name.clone(), fg(theme::INK));
         (o.pin, o.fresh) = (t.main, self.app.fresh.contains_key(&t.path));
         if let Some(e) = t.status.as_ref().and_then(|s| s.error.as_ref()) {
             o = o.left(format!("  {e}"), fg(theme::SOFT));
@@ -342,10 +362,6 @@ impl Tree<'_> {
             self.out.push(i);
         }
     }
-}
-
-fn indent(depth: usize) -> String {
-    " ".repeat(depth + 3)
 }
 
 /// 파일 트리를 만드는 방법

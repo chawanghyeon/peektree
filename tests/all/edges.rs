@@ -320,7 +320,7 @@ fn without_notices_it_reads_again_by_itself() {
     write(&r.root, "born.py", "a = 1\n");
     git(&r.root, &["branch", "born"]);
     until(&mut s, "새 파일", |s| s.count("미커밋") == Some(1));
-    until(&mut s, "새 브랜치", |s| s.text().contains("브랜치 2"));
+    until(&mut s, "새 브랜치", |s| s.size("브랜치") == Some(2));
 }
 
 /// 나중에 생긴 워크트리에서 고친 것도 안다
@@ -329,7 +329,7 @@ fn a_worktree_born_later_is_watched_too() {
     let r = Repo::new();
     let mut s = Screen::sized(&r.root, 160, 40, true);
     let t = r.tree("born");
-    until(&mut s, "새 워크트리", |s| s.text().contains("워크트리 2"));
+    until(&mut s, "새 워크트리", |s| s.size("워크트리") == Some(2));
     // 처음 읽은 뒤의 수정이어야 살피고 있는지 안다
     let files = |s: &Screen| {
         let t = s.app.trees.iter().find(|t| t.name == "born");
@@ -621,8 +621,8 @@ fn remote_branches_are_grouped_by_remote() {
         git(&r.root, &["update-ref", &format!("refs/remotes/origin/{b}"), "HEAD"]);
     }
     let mut s = Screen::open(&r.root);
-    s.click("▸ 원격 2");
-    s.click("▸ origin 2");
+    s.click("▸ 원격");
+    s.click("▸ origin");
     s.sees("    work");
 }
 
@@ -848,7 +848,7 @@ fn a_bare_repo_opens_its_worktree() {
     let t = r.root.parent().unwrap().join("tree");
     git(&bare, &["worktree", "add", "-q", t.to_str().unwrap(), "main"]);
     let mut s = Screen::open(&bare);
-    s.sees("워크트리 1");
+    assert_eq!(s.size("워크트리"), Some(1), "{}", s.text());
     s.menu("파일");
     s.click("README.md");
     s.sees("# shop");

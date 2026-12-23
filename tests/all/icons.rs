@@ -1,6 +1,6 @@
 //! 트리의 폴더와 파일 앞에 놓이는 그림과, 그림을 못 그리는 터미널의 색 네모
 
-use crate::common::{Repo, Screen, row, write};
+use crate::common::{Repo, Screen, git, row, write};
 use crossterm::event::{KeyCode, KeyModifiers};
 use peektree::picture::Pictures;
 use peektree::theme;
@@ -117,4 +117,30 @@ fn kitty_pictures_are_sent_once() {
     s.menu("Git");
     s.menu("파일");
     assert_eq!(s.ui.pictures.as_mut().unwrap().take(), "");
+}
+
+/// Git 목록의 묶음은 옅은 띠와 그림으로 나뉘고, 브랜치와 워크트리는 그 그림 바로 아래에 선다
+#[test]
+fn the_git_list_has_bands_and_pictures() {
+    let r = Repo::new();
+    git(&r.root, &["branch", "work"]);
+    r.tree("aa");
+    let mut s = drawn(&r.root, SIXEL);
+    s.menu("Git");
+    let left = |s: &Screen, n: &str| s.at(n, true).unwrap_or_else(|| panic!("{n}이 없음\n{}", s.text()));
+    let is = |s: &Screen, n: &str| s.buf[picture(s, n)].symbol().to_string();
+    for n in ["브랜치", "원격", "커밋 그래프", "워크트리"] {
+        let (x, y) = left(&s, n);
+        assert!(is(&s, n).contains("\x1bP"), "{n}\n{}", s.text());
+        assert_eq!(s.buf[(x, y)].bg, theme::BAND, "{n}");
+    }
+    for (n, over) in [("work", "브랜치"), ("main", "브랜치"), ("aa", "워크트리")] {
+        assert!(is(&s, n).contains("\x1bP"), "{n}");
+        assert_eq!(left(&s, n).0, left(&s, over).0, "{n}");
+        assert_eq!(s.buf[left(&s, n)].bg, theme::SIDE, "{n}");
+    }
+    // 메인 폴더에 꺼낸 브랜치만 그림의 색이 다르다
+    assert_ne!(is(&s, "main"), is(&s, "work"));
+    s.misses("●");
+    assert_eq!(s.size("브랜치"), Some(2));
 }

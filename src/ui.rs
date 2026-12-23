@@ -295,9 +295,11 @@ impl Ui {
         let bg = if on {
             theme::ON
         } else if it.act.is_some() && (pick || self.over(r) || self.under(i, y)) {
-            theme::HOVER
+            if it.band { theme::ON } else { theme::HOVER }
         } else if it.fresh {
             theme::FRESH
+        } else if it.band {
+            theme::BAND
         } else {
             theme::SIDE
         };

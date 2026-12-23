@@ -19,6 +19,7 @@ pub const OFF: Color = rgb(0x5a5a5a);
 pub const LINE: Color = rgb(0x454545);
 pub const GUIDE: Color = rgb(0x404040);
 pub const ON: Color = rgb(0x37373d);
+pub const BAND: Color = rgb(0x303031);
 pub const HOVER: Color = rgb(0x2a2d2e);
 pub const POINTER: Color = rgb(0x4fc1ff);
 pub const MATCH: Color = rgb(0x2aaaff);

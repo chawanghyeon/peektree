@@ -193,6 +193,12 @@ impl Screen {
         self.cut(MENU..end, 0).trim_end_matches('⌕').trim().into()
     }
 
+    /// Git 목록의 묶음 이름 오른쪽 끝에 놓인 개수
+    pub fn size(&self, name: &str) -> Option<usize> {
+        let of = |l: &String| l.trim_start_matches([' ', '❯', '▸', '▾']).strip_prefix(name)?.trim().parse().ok();
+        self.list().iter().find_map(of)
+    }
+
     /// 한 줄의 어느 칸부터 어느 칸까지의 글자
     fn cut(&self, x: std::ops::Range<u16>, y: u16) -> String {
         let mut end = x.start;
