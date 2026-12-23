@@ -70,6 +70,16 @@ impl Term {
         self.to.write_all(s.as_bytes()).unwrap();
     }
 
+    /// 글자를 치고 모두 나올 때까지 기다린다. 글자마다 따로 그려지면 사이에 다른 줄이 나온다
+    #[track_caller]
+    fn typed(&mut self, s: &str) {
+        let start = self.out.len();
+        self.send(s);
+        for c in s.chars() {
+            self.wait_from(start, c.encode_utf8(&mut [0; 4]));
+        }
+    }
+
     /// 글자가 새로 나올 때까지 기다린다. 물음에는 터미널처럼 답한다
     #[track_caller]
     fn wait(&mut self, t: &str) {
@@ -168,8 +178,7 @@ fn typing_goes_into_the_code() {
     t.send("\x1b[<0;150;4M\x1b[<0;150;4m");
     t.wait("고치는 중");
     t.caret(true);
-    t.send("q한");
-    t.wait("q한");
+    t.typed("q한");
     // Windows의 터미널은 붙여넣은 글을 키로 친 것처럼 보낸다
     t.send(if cfg!(windows) { "붙\r임" } else { "\x1b[200~붙\r임\x1b[201~" });
     t.wait("임");
@@ -178,8 +187,7 @@ fn typing_goes_into_the_code() {
     t.wait("저장했습니다");
     let saved = std::fs::read_to_string(r.root.join("README.md")).unwrap();
     assert_eq!(saved, "# shopq한붙\n임\n");
-    t.send("버림");
-    t.wait("버림");
+    t.typed("버림");
     t.send("\x03");
     t.wait("저장하지 않은 수정이 있습니다");
     t.send("\x1b");
