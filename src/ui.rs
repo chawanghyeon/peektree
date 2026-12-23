@@ -1142,12 +1142,10 @@ impl Ui {
     }
 
     fn move_use(&self, app: &mut App, by: i64) {
-        let n = self.popup.map_or(1, |p| p.height.saturating_sub(4)) as usize;
-        let Some(u) = &mut app.uses else { return };
-        u.step(by);
-        // 파일의 첫 줄이면 파일 이름도 보이게 한다
-        let head = u.pick - usize::from(matches!(u.rows.get(u.pick.wrapping_sub(1)), Some(UseRow::File(..))));
-        u.top = if head < u.top { head } else { u.top.max((u.pick + 1).saturating_sub(n)) };
+        let n = self.popup.map_or(1, |p| p.height.saturating_sub(4));
+        if let Some(u) = &mut app.uses {
+            move_in(u, by, n);
+        }
     }
 
     fn find_key(&mut self, app: &mut App, k: KeyEvent, ctrl: bool) {
@@ -1172,6 +1170,14 @@ impl Ui {
             _ => {}
         }
     }
+}
+
+/// `n`줄이 보이는 목록에서 고른 줄을 옮기고, 그 줄이 보이게 한다
+fn move_in(u: &mut Uses, by: i64, n: u16) {
+    u.step(by);
+    // 파일의 첫 줄이면 파일 이름도 보이게 한다
+    let head = u.pick - usize::from(matches!(u.rows.get(u.pick.wrapping_sub(1)), Some(UseRow::File(..))));
+    u.top = if head < u.top { head } else { u.top.max((u.pick + 1).saturating_sub(n as usize)) };
 }
 
 /// 찾을 글자를 고친다. 글자가 바뀌는 키면 참

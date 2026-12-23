@@ -229,14 +229,18 @@ fn disk(p: &Path) -> Res<Vec<u8>> {
     std::fs::read(p).map_err(fail)
 }
 
-fn text(path: &str, b: Vec<u8>) -> Arc<Text> {
+/// 화면에 보이는 글자
+fn decode(b: Vec<u8>) -> String {
     let s = String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     // 파일 맨 앞의 BOM은 글자가 아니다
-    let s = match s.strip_prefix(MARK) {
+    match s.strip_prefix(MARK) {
         Some(r) => r.to_string(),
         None => s,
-    };
-    Arc::new(syntax::highlight(path, s))
+    }
+}
+
+fn text(path: &str, b: Vec<u8>) -> Arc<Text> {
+    Arc::new(syntax::highlight(path, decode(b)))
 }
 
 pub fn size(n: usize) -> String {
