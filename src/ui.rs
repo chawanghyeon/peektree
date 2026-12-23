@@ -329,7 +329,7 @@ impl Ui {
             x = put(buf, x, y, end, &s.text, style(s));
         }
         for g in 0..it.guides as u16 {
-            let at = r.x + 2 + g * 2;
+            let at = r.x + 1 + g;
             if buf[(at, y)].symbol() == " " {
                 glyph(buf, at, y, "│", 1, fg(theme::GUIDE));
             }

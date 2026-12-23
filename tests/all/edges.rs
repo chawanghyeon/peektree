@@ -76,7 +76,7 @@ fn a_worktree_whose_folder_vanished_says_why() {
     assert!(s.list().join("").contains(short), "{}", s.text());
     s.key(KeyCode::Char('1'), NONE);
     // 브랜치 줄에도 워크트리 이름이 있어 고른 줄을 본다
-    assert!(row(&s, "❯    aa ").contains(&short[..10]), "{}", s.text());
+    assert!(row(&s, "❯   aa ").contains(&short[..10]), "{}", s.text());
     // 새로 골라도 메뉴마다 이유가 나온다
     s.click("shop  ");
     s.app.act(Act::Open(id));

@@ -61,7 +61,7 @@ impl Item {
     }
 
     fn note(t: impl Into<String>) -> Self {
-        Self::default().left(format!("  {}", t.into()), fg(theme::SOFT))
+        Self::default().left(format!(" {}", t.into()), fg(theme::SOFT))
     }
 }
 
@@ -191,7 +191,7 @@ impl Tree<'_> {
         let style = if depth == 0 { bold(theme::STRONG) } else { fg(theme::STRONG) };
         self.out.push(
             Item::new(Act::Fold(key.into()))
-                .left(format!("{}{}", " ".repeat(depth * 2 + 1), if open { "▾ " } else { "▸ " }), fg(theme::INK))
+                .left(format!("{}{}", " ".repeat(depth + 1), if open { "▾ " } else { "▸ " }), fg(theme::INK))
                 .left(name, style)
                 .left(format!(" {n}"), fg(theme::SOFT)),
         );
@@ -200,7 +200,7 @@ impl Tree<'_> {
 
     fn empty(&mut self, none: bool, t: &str) {
         if none && self.app.refs_ready {
-            self.out.push(Item::default().left(format!("     {t}"), fg(theme::SOFT)));
+            self.out.push(Item::default().left(format!("    {t}"), fg(theme::SOFT)));
         }
     }
 
@@ -239,7 +239,7 @@ impl Tree<'_> {
         let main = self.app.trees.iter().find(|t| t.main).and_then(|t| t.branch.as_ref());
         let mark = if r.kind == RefKind::Local && main == Some(&r.name) { "● " } else { "  " };
         let mut i = Item::new(Act::Open(Id::Ref(r.kind, r.name.clone())))
-            .left(format!("{}{mark}", " ".repeat(depth * 2 + 1)), fg(theme::INK))
+            .left(format!("{}{mark}", " ".repeat(depth + 1)), fg(theme::INK))
             .name(name, fg(theme::INK));
         if r.kind != RefKind::Tag
             && let Some(&(a, d)) = self.app.ahead.get(&r.hash)
@@ -270,7 +270,7 @@ impl Tree<'_> {
 
     fn graph(&mut self, pairs: &HashSet<String>) {
         let app = self.app;
-        let Some(log) = &app.history else { return self.out.push(Item::note("   불러오는 중")) };
+        let Some(log) = &app.history else { return self.out.push(Item::note("  불러오는 중")) };
         enum On<'a> {
             Tree(usize),
             Stash(&'a git::Stash),
@@ -297,7 +297,7 @@ impl Tree<'_> {
         let max = (self.w * 2 / 5).max(8);
         let wide = lines.iter().map(|l| l.cells.len()).max().unwrap_or(0).min(max);
         for l in lines {
-            let mut i = Item { left: vec![seg("  ", Style::new())], ..Item::default() };
+            let mut i = Item { left: vec![seg(" ", Style::new())], ..Item::default() };
             for x in 0..wide {
                 let (ch, c) = l.cells.get(x).copied().unwrap_or((' ', 0));
                 let cut = x + 1 == wide && l.cells.len() > wide;
@@ -344,7 +344,7 @@ impl Tree<'_> {
 }
 
 fn indent(depth: usize) -> String {
-    " ".repeat(depth * 2 + 3)
+    " ".repeat(depth + 3)
 }
 
 /// 파일 트리를 만드는 방법
@@ -367,7 +367,7 @@ impl<T> Folders<'_, T> {
             let p = (self.path)(&list[i]);
             let Some(n) = p[at..].find('/') else {
                 let base = Item { guides: depth, ..Item::default() };
-                let (gap, icon) = (" ".repeat(depth * 2 + 2), icons::file(p));
+                let (gap, icon) = (" ".repeat(depth + 1), icons::file(p));
                 let base = if self.pictures {
                     base.left(gap + "  ", Style::new()).icon(icon)
                 } else {
@@ -391,7 +391,7 @@ impl<T> Folders<'_, T> {
             }
             let (open, act) = (self.open)(&p[..end]);
             let mut o = Item::new(act)
-                .left(format!("{}{}", " ".repeat(depth * 2 + 2), if open { "▾ " } else { "▸ " }), fg(theme::INK));
+                .left(format!("{}{}", " ".repeat(depth + 1), if open { "▾ " } else { "▸ " }), fg(theme::INK));
             o = if self.pictures {
                 o.icon(icons::folder(&p[..end], open)).name(&p[at..end], fg(theme::INK))
             } else {
@@ -448,7 +448,7 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
 }
 
 fn all(app: &App, pictures: bool) -> Vec<Item> {
-    let mut head = Item { pin: true, ..Item::default() }.left("  기준 ", fg(theme::SOFT));
+    let mut head = Item { pin: true, ..Item::default() }.left(" 기준 ", fg(theme::SOFT));
     for b in app.bases() {
         let on = app.against.as_ref() == Some(&b);
         let style = if on { fg(theme::STRONG).bg(theme::ON) } else { fg(theme::SOFT) };
@@ -469,7 +469,7 @@ fn all(app: &App, pictures: bool) -> Vec<Item> {
     let (a, d) = list.iter().filter_map(|c| c.lines).fold((0, 0), |s, l| (s.0 + l.0 as usize, s.1 + l.1 as usize));
     out.push(
         Item { pin: true, ..Item::default() }
-            .left(format!("  {}개 파일", number(list.len())), fg(theme::SOFT))
+            .left(format!(" {}개 파일", number(list.len())), fg(theme::SOFT))
             .left(format!(" +{}", number(a)), fg(theme::ADDED))
             .left(format!(" -{}", number(d)), fg(theme::DELETED)),
     );
@@ -542,11 +542,11 @@ fn changes(app: &App, w: usize, pictures: bool) -> Vec<Item> {
 
 /// 제목은 줄바꿈하고, 그 아래에 흐린 설명 한 줄을 둔다
 fn title(t: &str, sub: &str, w: usize, style: Style, act: Option<&Act>, out: &mut Vec<Item>) {
-    let room = w.saturating_sub(4).max(10);
+    let room = w.saturating_sub(3).max(10);
     let mut line = String::new();
     let mut put = |line: &mut String| {
         let i = Item { act: act.cloned(), ..Item::default() };
-        out.push(i.left("  ", Style::new()).left(std::mem::take(line), style));
+        out.push(i.left(" ", Style::new()).left(std::mem::take(line), style));
     };
     for word in t.split_inclusive(' ') {
         if !line.is_empty() && width(&line) + width(word.trim_end()) > room {
@@ -566,7 +566,7 @@ fn title(t: &str, sub: &str, w: usize, style: Style, act: Option<&Act>, out: &mu
         put(&mut line);
     }
     let i = Item { act: act.cloned(), ..Item::default() };
-    out.push(i.left(format!("  {sub}"), fg(theme::SOFT)));
+    out.push(i.left(format!(" {sub}"), fg(theme::SOFT)));
 }
 
 fn commits(app: &App, w: usize, pictures: bool) -> Vec<Item> {
