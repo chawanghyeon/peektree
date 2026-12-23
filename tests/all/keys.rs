@@ -318,22 +318,34 @@ fn the_bottom_line_tells_only_the_keys_that_work_here() {
     write(&r.root, "a.py", &format!("{}end = 1\n", long(100)));
     let mut s = Screen::open(&r.root);
     let foot = |s: &Screen| s.lines().last().unwrap().trim().to_string();
-    let find = "ctrl+p 파일, ctrl+f 글자 찾기";
-    let list = "tab 메뉴 · ↑↓ enter 고르기";
+    let find = "ctrl+p 파일 · ctrl+f 찾기";
+    let list = "tab 메뉴 · ↑↓ 고르기";
     assert_eq!(foot(&s), format!("{find} · {list} · q 끝내기"));
     // Python이 아니고 한 화면에 다 보이는 파일
     s.menu("파일");
     s.click("b.txt");
     assert_eq!(foot(&s), format!("{find} · {list} · backspace 뒤로 · q 끝내기"));
     s.click("a.py");
-    let name = "ctrl+클릭 정의와 사용하는 곳";
-    assert_eq!(foot(&s), format!("{name} · {find} · {list} · space 코드 내리기 · backspace 뒤로 · q 끝내기"));
+    let name = "ctrl+클릭 정의";
+    assert_eq!(foot(&s), format!("{name} · {find} · {list} · space 내리기 · backspace 뒤로 · q 끝내기"));
     // 접은 목록에서는 고를 것이 없다
     s.menu("파일");
-    assert_eq!(foot(&s), format!("{name} · {find} · tab 메뉴 · space 코드 내리기 · backspace 뒤로 · q 끝내기"));
+    assert_eq!(foot(&s), format!("{name} · {find} · tab 메뉴 · space 내리기 · backspace 뒤로 · q 끝내기"));
     s.menu("미커밋");
     s.click("a.py");
     assert_eq!(foot(&s), format!("{name} · {find} · n 다음 변경 · {list} · backspace 뒤로 · q 끝내기"));
+    // 좁으면 덜 중요한 키부터 통째로 빠지고, 글자 가운데서 잘리지 않는다
+    for (w, want) in [
+        (110, format!("{name} · {find} · n 다음 변경 · tab 메뉴 · ↑↓ 고르기 · q 끝내기")),
+        (80, format!("{name} · {find} · n 다음 변경 · q 끝내기")),
+        (40, "ctrl+클릭 정의 · q 끝내기".into()),
+    ] {
+        s.buf.resize(ratatui::layout::Rect::new(0, 0, w, 40));
+        s.settle();
+        assert_eq!(foot(&s), want, "{w}");
+    }
+    s.buf.resize(ratatui::layout::Rect::new(0, 0, 160, 40));
+    s.settle();
     // 지난 커밋에서는 정의로 가지 않는다
     s.menu("Git");
     s.click("▸ 커밋 그래프");

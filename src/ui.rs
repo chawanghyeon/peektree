@@ -101,6 +101,19 @@ pub struct Ui {
     command: Option<fn() -> bool>,
 }
 
+/// 지금 듣는 키의 안내. 폭이 모자라면 첫 수가 큰 것부터 통째로 뺀다
+fn hints(keys: &[(u8, bool, &str)], room: usize) -> String {
+    let mut keys: Vec<_> = keys.iter().filter(|k| k.1).collect();
+    loop {
+        let t = keys.iter().map(|k| k.2).collect::<Vec<_>>().join(" · ");
+        let last = keys.iter().map(|k| k.0).max().unwrap_or(0);
+        if width(&t) <= room || last == 0 {
+            return clip(&t, room);
+        }
+        keys.retain(|k| k.0 != last);
+    }
+}
+
 /// 한 줄에 글자를 놓고 다음 칸을 답한다
 fn put(buf: &mut Buffer, x: u16, y: u16, end: u16, s: &str, style: Style) -> u16 {
     let mut x = x;
@@ -727,29 +740,28 @@ impl Ui {
         let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
         paint(buf, r, theme::SIDE);
         let key = if self.command.is_some() { "cmd" } else { "ctrl" };
-        let link = format!("{key}+클릭 정의와 사용하는 곳");
-        let link = app.linked().map(|_| link.as_str());
-        let find = Some("ctrl+p 파일, ctrl+f 글자 찾기");
-        let when = |on: bool, t: &'static str| on.then_some(t);
+        let link = format!("{key}+클릭 정의");
         let view = app.view.as_ref();
+        let link = (1, app.linked().is_some(), link.as_str());
+        let find = [(3, true, "ctrl+p 파일"), (4, true, "ctrl+f 찾기")];
         let keys = if app.floating() {
-            vec![Some("↑↓ enter 고르기"), Some("esc 닫기")]
+            vec![(0, true, "↑↓ enter 고르기"), (0, true, "esc 닫기")]
         } else if app.editing() {
-            vec![Some("고치는 중"), Some("ctrl+s 저장"), Some("esc 그만두기"), link, find]
+            vec![(0, true, "고치는 중"), (0, true, "ctrl+s 저장"), (0, true, "esc 그만두기"), link, find[0], find[1]]
         } else {
             vec![
                 link,
-                find,
-                when(view.is_some_and(View::stepped), "n 다음 변경"),
-                Some("tab 메뉴"),
-                when(!self.shut, "↑↓ enter 고르기"),
-                when(view.is_some_and(|v| v.extent().1 > app.shape.height as u64), "space 코드 내리기"),
-                when(app.can_back(), "backspace 뒤로"),
-                Some("q 끝내기"),
+                find[0],
+                find[1],
+                (2, view.is_some_and(View::stepped), "n 다음 변경"),
+                (7, true, "tab 메뉴"),
+                (6, !self.shut, "↑↓ 고르기"),
+                (5, view.is_some_and(|v| v.extent().1 > app.shape.height as u64), "space 내리기"),
+                (8, app.can_back(), "backspace 뒤로"),
+                (0, true, "q 끝내기"),
             ]
         };
-        let t = keys.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        put(buf, r.x + 2, r.y, r.right() - 1, &clip(&t, r.width as usize - 4), fg(theme::SOFT));
+        put(buf, r.x + 2, r.y, r.right() - 1, &hints(&keys, r.width as usize - 4), fg(theme::SOFT));
     }
 
     /// 연 파일에서 찾는 동안에는 코드를 가리지 않게 맨 아랫줄에서 글자를 친다. 커서가 놓일 칸을 답한다
@@ -760,10 +772,17 @@ impl Ui {
         paint(buf, r, theme::ON);
         let n = match h.hits.len() {
             _ if h.query.is_empty() => String::new(),
-            0 => "맞는 곳이 없습니다 · ".into(),
-            n => format!("{}곳 중 {}번째 · ", number(n), number(h.pick + 1)),
+            0 => "맞는 곳이 없습니다".into(),
+            n => format!("{}곳 중 {}번째", number(n), number(h.pick + 1)),
         };
-        let t = clip(&format!("{n}enter 다음 · ↑ 이전 · ctrl+f 전체에서 찾기 · esc 닫기"), r.width as usize / 2);
+        let keys = [
+            (0, !n.is_empty(), n.as_str()),
+            (1, true, "enter 다음"),
+            (3, true, "↑ 이전"),
+            (2, true, "ctrl+f 전체에서 찾기"),
+            (0, true, "esc 닫기"),
+        ];
+        let t = hints(&keys, r.width as usize / 2);
         let x = r.right() - 1 - width(&t) as u16;
         put(buf, x, r.y, r.right(), &t, fg(theme::SOFT));
         Some((ask(buf, r.x + 2, r.y, x - 1, &h.query, "이 파일에서 찾을 글자"), r.y))
