@@ -1,7 +1,7 @@
 //! 폴더가 바뀌면 어느 워크트리를 다시 읽을지 알려 준다.
 
 use crate::git;
-use notify::{Event, EventKind, RecursiveMode, Watcher};
+use notify::{Event, EventKind, EventKindMask, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -96,6 +96,11 @@ pub struct Watch {
     pub poll: bool,
 }
 
+/// 기본 설정은 다른 프로그램이 파일을 읽으려고 열 때마다 깨운다
+fn config() -> notify::Config {
+    notify::Config::default().with_event_kinds(EventKindMask::CORE)
+}
+
 fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -104,10 +109,11 @@ impl Watch {
     pub fn new(common: &Path, how: How, tell: impl Fn(Dirty) + Send + 'static) -> Self {
         let shared = Arc::new(Mutex::new(Shared { common: common.into(), ..Default::default() }));
         let s = shared.clone();
-        let watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+        let hear = move |e: notify::Result<Event>| {
             let Ok(e) = e else { return };
             lock(&s).hear(&e).into_iter().for_each(&tell);
-        });
+        };
+        let watcher = notify::RecommendedWatcher::new(hear, config());
         let watcher = watcher.ok().map(|w| Box::new(w) as Box<dyn Watcher + Send>);
         let poll = watcher.is_none() || how == How::Poll;
         Self { watcher, how, shared, watched: HashSet::new(), poll }
@@ -346,5 +352,23 @@ mod tests {
         w.taken(&Dirty::Repo);
         std::fs::write(common.join("refs/heads/feat/one"), "1").unwrap();
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(Dirty::Repo));
+    }
+
+    #[test]
+    fn opening_a_file_is_not_heard_but_changing_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        let f = git::canon(d.path()).join("a.py");
+        std::fs::write(&f, "1").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut w = notify::RecommendedWatcher::new(tx, config()).unwrap();
+        w.watch(f.parent().unwrap(), RecursiveMode::NonRecursive).unwrap();
+        std::fs::read(&f).unwrap();
+        std::fs::write(&f, "2").unwrap();
+        let wait = std::time::Duration::from_secs(10);
+        let mut heard = vec![];
+        while !heard.iter().any(|k| matches!(k, EventKind::Modify(_))) {
+            heard.push(rx.recv_timeout(wait).unwrap().unwrap().kind);
+        }
+        assert!(!heard.iter().any(|k| matches!(k, EventKind::Access(_))), "{heard:?}");
     }
 }
