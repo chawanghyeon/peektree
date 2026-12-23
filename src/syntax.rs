@@ -1,6 +1,6 @@
 //! tree-sitter로 문법을 읽어 글자마다 종류를 정한다.
 
-use crate::text::{Text, Tok};
+use crate::text::{Scopes, Text, Tok};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
@@ -308,15 +308,16 @@ fn grammar(l: Lang) -> Option<&'static Grammar> {
 pub fn highlight(path: &str, src: String) -> Text {
     let first = src.lines().next().unwrap_or("");
     let g = lang(path, first).filter(|_| src.len() <= MAX).and_then(|l| Some((l, grammar(l)?)));
-    let toks = g.and_then(|(l, g)| read(l, g, &src));
+    let read = g.and_then(|(l, g)| read(l, g, &src));
     let mut t = Text::new(src);
-    if let Some(toks) = toks {
+    if let Some((toks, scopes)) = read {
         t.paint(&toks);
+        t.scopes = scopes;
     }
     t
 }
 
-fn read(l: Lang, g: &Grammar, src: &str) -> Option<Vec<Tok>> {
+fn read(l: Lang, g: &Grammar, src: &str) -> Option<(Vec<Tok>, Scopes)> {
     let mut p = Parser::new();
     p.set_language(&g.lang).ok()?;
     let tree = p.parse(src, None)?;
@@ -353,7 +354,53 @@ fn read(l: Lang, g: &Grammar, src: &str) -> Option<Vec<Tok>> {
     if l != Lang::Markdown && l != Lang::Html {
         brackets(src, &mut out);
     }
-    Some(out)
+    Some((out, scopes(tree.root_node())))
+}
+
+/// 함수, 클래스, 문서의 제목처럼 이름이 있는 묶음의 첫 줄과 마지막 줄. 바깥 것이 앞에 온다
+fn scopes(root: Node) -> Scopes {
+    let mut out = vec![];
+    let mut c = root.walk();
+    loop {
+        let n = c.node();
+        let named = match n.kind() {
+            "function_definition"
+            | "class_definition"
+            | "function_item"
+            | "impl_item"
+            | "trait_item"
+            | "struct_item"
+            | "enum_item"
+            | "mod_item"
+            | "struct_specifier"
+            | "enum_specifier"
+            | "function_declaration"
+            | "generator_function_declaration"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "interface_declaration"
+            | "method_definition"
+            | "table"
+            | "table_array_element" => true,
+            "variable_declarator" => n.child_by_field_name("value").is_some_and(|v| v.kind() == "arrow_function"),
+            // 제목 없이 시작하는 글은 묶음이 아니다
+            "section" => n.child(0).is_some_and(|h| h.kind().ends_with("_heading")),
+            _ => false,
+        };
+        let (a, b) = (n.start_position().row, n.end_position());
+        let b = if b.column == 0 { b.row.saturating_sub(1) } else { b.row };
+        if named && a < b {
+            out.push((a as u32, b as u32));
+        }
+        if a < b && c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                return out;
+            }
+        }
+    }
 }
 
 /// Python 코드의 이 자리가 import 문 안인지
@@ -457,6 +504,29 @@ fn declared<'a>(p: Node, src: &'a str) -> HashSet<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 줄마다, 그 줄이 든 가장 안쪽 함수나 제목이 시작하는 줄
+    #[test]
+    fn lines_know_what_they_are_in() {
+        let of = |path: &str, src: &str| {
+            let t = highlight(path, src.into());
+            (0..t.len() as u32).map(|l| t.scope(l).map_or(-1, i64::from)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of("a.py", "x = 1\n@d\nclass A:\n    y = 1\n    def f():\n        z\n\n    w\nv\n"),
+            [-1, -1, -1, 2, 2, 4, 2, 2, -1]
+        );
+        assert_eq!(of("a.rs", "impl A {\n    fn f() {\n        1\n    }\n}\nfn g() {}\n"), [-1, 0, 1, 1, 0, -1]);
+        assert_eq!(of("a.c", "int f(void) {\n  return 1;\n}\n"), [-1, 0, 0]);
+        let ts = "export class A {\n  f() {\n    1\n  }\n}\nconst g = () => {\n  2\n}\nfunction h() {\n  3\n}\n";
+        for p in ["a.ts", "a.tsx", "a.js"] {
+            assert_eq!(of(p, ts), [-1, 0, 1, 1, 0, -1, 5, 5, -1, 8, 8], "{p}");
+        }
+        assert_eq!(of("a.gd", "func f():\n\tpass\n"), [-1, 0]);
+        assert_eq!(of("a.md", "글\n\n# 큰 제목\n글\n\n## 작은 제목\n글\n"), [-1, -1, -1, 2, 2, 2, 5]);
+        assert_eq!(of("a.toml", "a = 1\n[b]\nc = 1\n"), [-1, -1, 1]);
+        assert_eq!(of("a.zzz", "x\ny\n"), [-1, -1]);
+    }
 
     fn toks(path: &str, src: &str) -> Vec<(String, Tok)> {
         let t = highlight(path, src.into());

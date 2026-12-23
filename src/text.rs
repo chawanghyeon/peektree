@@ -35,12 +35,16 @@ pub struct Span {
     pub tok: Tok,
 }
 
+/// 함수나 클래스의 첫 줄과 마지막 줄. 바깥 것이 앞에 온다
+pub type Scopes = Vec<(u32, u32)>;
+
 /// 파일 하나의 글자
 #[derive(Debug, Default, PartialEq)]
 pub struct Text {
     pub src: String,
     starts: Vec<u32>,
     spans: Vec<Span>,
+    pub scopes: Scopes,
 }
 
 impl Text {
@@ -55,7 +59,7 @@ impl Text {
             }
         }
         starts.shrink_to_fit();
-        Self { src, starts, spans: vec![] }
+        Self { src, starts, ..Self::default() }
     }
 
     /// 고칠 때는 마지막 줄바꿈 뒤에도 커서가 설 줄이 있어야 한다
@@ -98,6 +102,11 @@ impl Text {
     /// 파일의 `at` 위치가 있는 줄
     pub fn line_of(&self, at: usize) -> usize {
         self.starts.partition_point(|s| *s as usize <= at).saturating_sub(1)
+    }
+
+    /// 이 줄이 든 가장 안쪽 함수나 클래스의 첫 줄. 첫 줄 자신은 그 안이 아니다
+    pub fn scope(&self, line: u32) -> Option<u32> {
+        self.scopes.iter().rfind(|s| s.0 < line && line <= s.1).map(|s| s.0)
     }
 
     /// 글자마다 정한 종류로 색을 입힌다

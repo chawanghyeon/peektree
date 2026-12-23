@@ -619,7 +619,16 @@ impl Ui {
         match d.rows[row] {
             Row::Gap(n) => {
                 paint(buf, Rect::new(a.x, y, a.width, 1), theme::SIDE);
-                put(buf, a.x + GUTTER, y, a.right(), &format!("바뀌지 않은 {}줄", number(n as usize)), fg(theme::DIM));
+                let t = format!("바뀌지 않은 {}줄", number(n as usize));
+                let x = put(buf, a.x + GUTTER, y, a.right(), &t, fg(theme::DIM));
+                // 아래 코드가 어느 함수 안인지 펼치지 않고도 알게 한다
+                if let Some(diff::Line::New(b)) = d.line(row + 1)
+                    && let Some(l) = d.b.scope(b)
+                {
+                    let l = d.b.line(l as usize).trim().trim_end_matches([':', '{', '(', ' ']);
+                    let room = a.right().saturating_sub(x + 1) as usize;
+                    put(buf, x, y, a.right(), &clip(&format!(" · {l}"), room), fg(theme::SOFT));
+                }
             }
             Row::Line(b) => side(buf, left, &d.b, b, part, same(b), b),
             Row::Same(a_, b) if split => {

@@ -169,6 +169,31 @@ fn a_dot_marks_worktrees_with_changes() {
 
 /// 바뀐 줄에서는 달라진 글자에만 진한 바탕을 깐다
 #[test]
+/// 접힌 줄은 바로 아래 코드가 든 함수를 알려 준다
+#[test]
+fn a_fold_tells_the_function_below_it() {
+    let r = Repo::new();
+    let body = |name: &str| (0..12).map(|i| format!("        {name}{i} = {i}\n")).collect::<String>();
+    let src = format!(
+        "class Shop(Base):\n    def open(self, a):\n{}\n    def shut(self):\n{}\nend = 1\n",
+        body("o"),
+        body("s")
+    );
+    write(&r.root, "a.py", &src);
+    commit(&r.root, "전");
+    write(
+        &r.root,
+        "a.py",
+        &src.replace("o9 = 9", "o9 = 0").replace("s1 = 1\n", "s1 = 0\n").replace("end = 1", "end = 0"),
+    );
+    let mut s = Screen::open(&r.root);
+    s.menu_of("미커밋", 1);
+    s.click("a.py");
+    let lines = s.lines();
+    let folds: Vec<&str> = lines.iter().filter_map(|l| Some(l[l.find("바뀌지 않은")?..].trim())).collect();
+    assert_eq!(folds, ["바뀌지 않은 8줄 · def open(self, a)", "바뀌지 않은 5줄 · def shut(self)"], "{}", s.text());
+}
+
 fn only_the_changed_letters_stand_out() {
     let r = Repo::new();
     write(&r.root, "a.py", "def when(a, b):\n    x = one(a) + two(b)\n    gone = 1\n");
