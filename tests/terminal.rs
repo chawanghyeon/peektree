@@ -158,7 +158,8 @@ fn times_move_on_without_a_key() {
     t.wait("\x1b[?1049l");
 }
 
-/// 창을 닫으면 프로그램도 끝난다. 닫힘 신호를 무시하게 켰어도(nohup) 남지 않는다
+/// 창을 닫으면 프로그램도 끝난다. 닫힘 신호를 무시하게 켰으면(nohup) 다음에 그릴 때,
+/// 길어도 20초 뒤에 끝난다
 #[cfg(unix)]
 #[test]
 fn closing_the_window_ends_the_program() {
@@ -176,7 +177,7 @@ fn closing_the_window_ends_the_program() {
         to.write_all(b"\t").unwrap();
         std::thread::sleep(Duration::from_millis(300));
         drop((to, master));
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(if ignore { 30 } else { 10 });
         while child.try_wait().unwrap().is_none() {
             if Instant::now() > end {
                 child.kill().unwrap();

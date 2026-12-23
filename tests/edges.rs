@@ -63,7 +63,7 @@ fn a_worktree_whose_folder_vanished_says_why() {
     s.click("미커밋 1");
     s.click("README.md");
     s.sees("# 또 고침");
-    let gone = format!("{} 폴더가 없습니다", a.display());
+    let gone = format!("{} 폴더가 없습니다", s.app.cur.dir.display());
     let short = &*gone.chars().take(20).collect::<String>();
     std::fs::remove_dir_all(&a).unwrap();
     // 보던 중에 없어지면 변경이 없다고 하지 않고 이유를 알린다
