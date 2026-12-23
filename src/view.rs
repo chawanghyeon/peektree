@@ -133,6 +133,8 @@ pub struct View {
     goto: Option<Goto>,
     /// 이동해 온 줄
     pub hit: Option<u32>,
+    /// 접힌 줄에 있는 `hit`을 보이려고 펼쳤으면 펼치기 전의 코드
+    folded: Option<Arc<Doc>>,
     /// 다음이나 이전 변경으로 옮겨 왔으면 그 변경의 첫 줄
     pub mark: Option<Line>,
     pub shape: Shape,
@@ -175,6 +177,7 @@ impl View {
             top: 0,
             goto: None,
             hit: None,
+            folded: None,
             mark: None,
             shape,
             note: None,
@@ -232,9 +235,9 @@ impl View {
             return;
         }
         let old = if let Slot::Doc(d) = &p.slot { Some(d.clone()) } else { None };
-        let at = self.anchor();
+        let mut at = self.anchor();
         self.put(want, r);
-        if let (Some(mut a), Some(old), Some(new)) = (at, old, self.doc().cloned()) {
+        if let (Some(a), Some(old), Some(new)) = (&mut at, &old, self.doc().cloned()) {
             let moved = |l| match l {
                 Line::New(n) => Line::New(follow(&old.b, &new.b, n)),
                 Line::Old(n) => Line::Old(follow(&old.a, &new.a, n)),
@@ -244,6 +247,9 @@ impl View {
             if let Some(e) = &mut self.edit {
                 e.follow(&new.b, follow(&old.b, &new.b, e.line as u32) as usize);
             }
+        }
+        self.point(self.hit);
+        if let (Some(a), Some(_)) = (at, old) {
             self.land(a);
         }
         self.settle();
@@ -273,6 +279,82 @@ impl View {
         s.loading = None;
         s.starts.clear();
         s.fit(shape);
+        self.folded = None;
+    }
+
+    /// 표시할 줄을 정한다. diff의 접힌 줄이면 그 자리만 펼치고, 전에 펼친 자리는 도로 접는다
+    fn point(&mut self, hit: Option<u32>) {
+        self.hit = hit;
+        let Some(now) = self.doc().cloned() else { return };
+        let whole = self.folded.take().unwrap_or_else(|| now.clone());
+        let open = hit.and_then(|n| whole.unfold(n)).map(Arc::new);
+        self.folded = open.as_ref().map(|_| whole.clone());
+        let new = open.unwrap_or(whole);
+        if !Arc::ptr_eq(&new, &now) {
+            self.write(new);
+        }
+    }
+
+    /// 접힌 줄을 펼쳐 보이고 있는지
+    pub fn unfolded(&self) -> bool {
+        self.folded.is_some()
+    }
+
+    /// 읽고 있는 코드의 위치. 커서가 있으면 커서, 없으면 맨 위에 보이는 줄이다
+    pub fn reading(&self) -> usize {
+        if let Some((t, e, _)) = self.editing() {
+            return e.here(t).start;
+        }
+        let Some((d, (row, _))) = self.doc().zip(self.page.as_ref().and_then(|p| p.row(self.top))) else { return 0 };
+        // 접힌 줄이 맨 위에 있으면 접힌 첫 줄부터 읽는 것이다
+        let hidden = if let Row::Gap(n) = d.rows[row] { n } else { 0 };
+        let line = d.rows[row..].iter().find_map(|r| match *r {
+            Row::Line(b) | Row::Same(_, b) | Row::Changed(_, b) if b != NONE => Some(b - hidden),
+            _ => None,
+        });
+        line.map_or(d.b.src.len(), |l| d.b.start(l as usize))
+    }
+
+    /// 코드의 이 위치로 간다. 이미 보이면 화면을 옮기지 않는다
+    pub fn aim(&mut self, at: usize) {
+        let Some(t) = self.doc().map(|d| d.b.clone()) else { return };
+        let line = t.line_of(at);
+        let at = at - t.start(line);
+        self.point(Some(line as u32));
+        if let Some(e) = &mut self.edit {
+            e.seat(line, at);
+        }
+        let (y, h) = (self.height_at(line, at), self.shape.height as u32);
+        self.goto = None;
+        if !(self.top..self.top + h).contains(&y) {
+            self.top = y.saturating_sub(h / 3);
+        }
+        self.clamp();
+    }
+
+    /// 바뀐 코드의 글자가 놓인 높이
+    fn height_at(&self, line: usize, at: usize) -> u32 {
+        let Some(d) = self.doc() else { return 0 };
+        let (row, w) = (d.find(Line::New(line as u32)), self.shape.text(d));
+        let tall = |t: &Text, l: usize| text::wraps(t.line(l), w).iter().filter(|c| **c <= at).count();
+        // 위아래로 놓이면 지운 줄이 먼저 나온다
+        let old = match d.rows[row] {
+            Row::Changed(a, _) if a != NONE && !self.shape.split() => 1 + text::wraps(d.a.line(a as usize), w).len(),
+            _ => 0,
+        };
+        self.starts()[row] + (old + tall(&d.b, line)) as u32
+    }
+
+    /// 찾기 전에 보던 자리, 표시한 줄, 커서로 돌아간다
+    pub fn restore(&mut self, at: Option<Anchor>, hit: Option<u32>, seat: Option<(usize, usize)>) {
+        self.point(hit);
+        if let (Some(e), Some((line, at))) = (&mut self.edit, seat) {
+            e.seat(line, at);
+        }
+        if let Some(a) = at {
+            self.land(a);
+        }
+        self.clamp();
     }
 
     /// 기다리던 자리로 간다

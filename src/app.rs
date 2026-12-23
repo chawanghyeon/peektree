@@ -5,6 +5,7 @@ use crate::edit::Go;
 use crate::git::{self, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Side, Status, Worktree};
 use crate::lsp::{self, Lsp, Place};
 use crate::pool::Pool;
+use crate::search;
 use crate::store::{self, Store};
 use crate::syntax;
 use crate::text::{self, Text};
@@ -126,6 +127,19 @@ pub struct Find {
     pub top: usize,
     pub total: usize,
     pub wait: bool,
+}
+
+/// 연 파일에서 글자 찾기
+pub struct Here {
+    pub query: String,
+    /// 맞은 곳들의 위치
+    pub hits: Vec<usize>,
+    pub pick: usize,
+    /// 찾기 시작한 자리
+    from: Spot,
+    /// 그때 접힌 줄을 펼쳐 보이고 있었는지와 커서
+    unfolded: bool,
+    seat: Option<(usize, usize)>,
 }
 
 pub enum UseRow {
@@ -251,6 +265,7 @@ pub struct App {
     back: Vec<Spot>,
     pub find: Option<Find>,
     pub uses: Option<Uses>,
+    pub here: Option<Here>,
     pub tip: Option<Tip>,
     /// 방금 바뀐 워크트리
     pub fresh: HashMap<PathBuf, Instant>,
@@ -334,6 +349,7 @@ impl App {
             back: vec![],
             find: None,
             uses: None,
+            here: None,
             tip: None,
             fresh: HashMap::new(),
             lsp: Arc::default(),
@@ -1041,7 +1057,10 @@ impl App {
 
     /// 지금 자리를 기억한다. 메뉴를 먼저 바꾼 경우에는 바꾸기 전 메뉴를 넘긴다
     fn remember(&mut self, tab: Tab) {
-        let s = Spot { tab, ..self.spot() };
+        self.push(Spot { tab, ..self.spot() });
+    }
+
+    fn push(&mut self, s: Spot) {
         if self.back.last() != Some(&s) {
             self.back.push(s);
         }
@@ -1436,6 +1455,7 @@ impl App {
             move |app, (want, r)| {
                 if let Some(v) = app.view.as_mut().filter(|v| v.id == id) {
                     v.loaded(want, r);
+                    app.found_again();
                 }
                 if warm {
                     app.warm();
@@ -1467,6 +1487,12 @@ impl App {
     /// 떠 있는 창을 닫는다
     pub fn dismiss(&mut self) {
         (self.find, self.uses) = (None, None);
+        let Some((h, v)) = self.here.take().zip(self.view.as_ref()) else { return };
+        // 찾다가 읽던 자리를 벗어났으면 돌아갈 수 있게 한다
+        let folds = v.hit != h.from.hit && (v.unfolded() || h.unfolded);
+        if v.anchor() != h.from.at || folds {
+            self.push(h.from);
+        }
     }
 
     /// 저장하지 않은 글자가 있으면 멈추고 알린다. 보던 코드를 치우는 일은 모두 먼저 물어본다
@@ -1686,6 +1712,54 @@ impl App {
         let p = place.clone();
         self.uses = None;
         self.jump(&p);
+    }
+
+    // 글자 찾기
+
+    pub fn start_search(&mut self) {
+        let Some(v) = &self.view else { return };
+        let (unfolded, seat) = (v.unfolded(), v.edit.map(|e| (e.line, e.at)));
+        self.here = Some(Here { query: String::new(), hits: vec![], pick: 0, from: self.spot(), unfolded, seat });
+    }
+
+    /// 찾기 시작한 자리로 돌아가, 거기서부터 처음 맞은 곳으로 간다
+    pub fn look(&mut self) {
+        let (Some(h), Some(v)) = (&mut self.here, &mut self.view) else { return };
+        v.restore(h.from.at, h.from.hit, h.seat);
+        let Some(d) = v.doc() else { return };
+        h.hits = search::find(&d.b.src, &h.query);
+        let from = v.reading();
+        h.pick = h.hits.iter().position(|at| *at >= from).unwrap_or(0);
+        self.aim(0);
+    }
+
+    /// 맞은 곳을 옮긴다. 끝에서는 처음으로 돌아간다
+    pub fn aim(&mut self, by: i64) {
+        let (Some(h), Some(v)) = (&mut self.here, &mut self.view) else { return };
+        if !h.hits.is_empty() {
+            h.pick = (h.pick as i64 + by).rem_euclid(h.hits.len() as i64) as usize;
+            v.aim(h.hits[h.pick]);
+        }
+    }
+
+    /// 찾는 동안 코드를 새로 읽었으면 다시 찾는다. 맞은 곳을 보고 있었으면 자리는 그대로다
+    fn found_again(&mut self) {
+        let now = self.spot();
+        let (Some(h), Some(v)) = (&mut self.here, &self.view) else { return };
+        if h.from.at.is_none() {
+            h.from = now;
+        }
+        let first = h.hits.is_empty();
+        h.hits = v.doc().map(|d| search::find(&d.b.src, &h.query)).unwrap_or_default();
+        if h.hits.is_empty() {
+            return;
+        }
+        if first {
+            return self.look();
+        }
+        let line = v.hit.unwrap_or(0) as usize;
+        let on = v.doc().and_then(|d| h.hits.iter().position(|at| d.b.line_of(*at) >= line));
+        h.pick = on.unwrap_or(0);
     }
 
     // 파일 찾기

@@ -81,6 +81,39 @@ impl Doc {
         (0..self.rows.len()).filter(move |&i| changed(i) && (i == 0 || !changed(i - 1)))
     }
 
+    /// 바뀐 코드의 이 줄이 접혀 있으면, 접힌 그 자리만 펼친 것
+    pub fn unfold(&self, line: u32) -> Option<Self> {
+        let mut rows = Vec::with_capacity(self.rows.len());
+        // 다음에 올 이전 코드와 바뀐 코드의 줄
+        let (mut x, mut y) = (0, 0);
+        let mut found = false;
+        let same = |x: u32, y: u32, n: u32| (0..n).map(move |k| Row::Same(x + k, y + k));
+        for r in &self.rows {
+            match *r {
+                Row::Gap(n) if (y..y + n).contains(&line) => {
+                    rows.extend(same(x, y, n));
+                    found = true;
+                }
+                _ => rows.push(*r),
+            }
+            match *r {
+                Row::Line(_) => return None,
+                Row::Gap(n) => (x, y) = (x + n, y + n),
+                Row::Same(a, b) => (x, y) = (a + 1, b + 1),
+                Row::Changed(a, b) => {
+                    (x, y) = (if a == NONE { x } else { a + 1 }, if b == NONE { y } else { b + 1 });
+                }
+            }
+        }
+        // 마지막 변경 뒤의 줄은 접은 표시 없이 빠져 있다
+        let end = self.b.len() as u32;
+        if (y..end).contains(&line) {
+            rows.extend(same(x, y, end - y));
+            found = true;
+        }
+        found.then(|| Self { a: self.a.clone(), b: self.b.clone(), rows, ..*self })
+    }
+
     /// 줄 번호가 있는 화면 줄. 접혀 있으면 바로 다음 줄
     pub fn find(&self, at: Line) -> usize {
         let i = self.rows.iter().position(|r| match (*r, at) {
@@ -169,6 +202,28 @@ mod tests {
             d.rows.iter().filter(|r| matches!(r, Row::Gap(_))).collect::<Vec<_>>(),
             [&Row::Gap(16), &Row::Gap(3)]
         );
+    }
+
+    #[test]
+    fn only_the_fold_with_the_line_opens() {
+        let b = lines(1..=60).replace("\n20\n", "\nx\ny\n").replace("\n40\n", "\n");
+        let d = Doc::diff(t(&lines(1..=60)), t(&b));
+        let gaps = |d: &Doc| d.rows.iter().filter(|r| matches!(r, Row::Gap(_))).count();
+        assert_eq!(gaps(&d), 2);
+        for (line, want) in [(5, 1), (28, 1), (55, 2)] {
+            let o = d.unfold(line).unwrap();
+            assert_eq!(gaps(&o), want, "{line}");
+            assert_eq!(o.line(o.find(Line::New(line))), Some(Line::New(line)));
+            // 양쪽이 같은 줄이라고 한 줄은 정말 같고, 빠지거나 겹친 줄이 없다
+            for r in &o.rows {
+                if let Row::Same(a, b) = *r {
+                    assert_eq!(o.a.line(a as usize), o.b.line(b as usize));
+                }
+            }
+            assert!(o.unfold(line).is_none());
+        }
+        assert!(d.unfold(19).is_none() && d.unfold(60).is_none(), "이미 보이거나 없는 줄");
+        assert!(Doc::file(t("a\n")).unfold(0).is_none());
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod icons;
 pub mod lsp;
 pub mod picture;
 pub mod pool;
+pub mod search;
 pub mod side;
 pub mod store;
 pub mod syntax;

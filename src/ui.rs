@@ -14,7 +14,6 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use std::ops::Range;
 use std::time::Instant;
 
 /// 화면에 그려진 코드 한 조각. 누른 자리의 글자를 찾는 데 쓴다
@@ -30,12 +29,12 @@ struct Span {
 }
 
 impl Span {
-    /// 줄의 `r`에 있는 글자의 모양을 바꾼다
-    fn tint(&self, buf: &mut Buffer, t: &Text, r: &Range<usize>, style: Style) {
+    /// 줄의 위치마다 `style`이 답하는 모양으로 바꾼다
+    fn tint(&self, buf: &mut Buffer, t: &Text, style: impl Fn(usize) -> Option<Style>) {
         let mut x = self.x;
         for c in cells(t.line(self.line as usize)).skip_while(|c| c.at < self.from).take_while(|c| c.at < self.to) {
-            if r.contains(&c.at) {
-                buf.set_style(Rect::new(x, self.y, c.width as u16, 1), style);
+            if let Some(s) = style(c.at) {
+                buf.set_style(Rect::new(x, self.y, c.width as u16, 1), s);
             }
             x += c.width as u16;
         }
@@ -151,8 +150,9 @@ impl Ui {
         }
         self.code(app, buf);
         self.foot(app, buf);
+        let here = self.here(app, buf);
         self.uses(app, buf);
-        let cursor = self.find(app, buf).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
+        let cursor = self.find(app, buf).or(here).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
         self.tip(app, buf);
         self.pictures(buf);
         if self.few_colors {
@@ -545,7 +545,22 @@ impl Ui {
         if bar(buf, b, at, all, theme::BG) {
             self.hots.push((b, Hot::Bar));
         }
+        self.matches(app, buf);
         self.link(app, buf);
+    }
+
+    /// 찾는 글자와 맞은 곳을 밝힌다
+    fn matches(&self, app: &App, buf: &mut Buffer) {
+        let (Some(h), Some(d)) = (&app.here, app.view.as_ref().and_then(|v| v.doc())) else { return };
+        let len = h.query.len();
+        for s in &self.code {
+            let start = d.b.start(s.line as usize);
+            s.tint(buf, &d.b, |at| {
+                let i = h.hits.partition_point(|hit| hit + len <= start + at);
+                h.hits.get(i).filter(|hit| **hit <= start + at)?;
+                Some(if i == h.pick { fg(theme::BG).bg(theme::MATCH) } else { bold(theme::MATCH) })
+            });
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -563,21 +578,19 @@ impl Ui {
                 self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), line: new, part, from, to });
             }
         };
+        let same = |b: u32| if hit == Some(b) { Look::Hit } else { Look::Same };
         match d.rows[row] {
             Row::Gap(n) => {
                 paint(buf, Rect::new(a.x, y, a.width, 1), theme::SIDE);
                 put(buf, a.x + GUTTER, y, a.right(), &format!("바뀌지 않은 {}줄", number(n as usize)), fg(theme::DIM));
             }
-            Row::Line(b) => {
-                let look = if hit == Some(b) { Look::Hit } else { Look::Same };
-                side(buf, left, &d.b, b, part, look, b);
-            }
+            Row::Line(b) => side(buf, left, &d.b, b, part, same(b), b),
             Row::Same(a_, b) if split => {
-                side(buf, left, &d.a, a_, part, Look::Same, b);
-                side(buf, right, &d.b, b, part, Look::Same, b);
+                side(buf, left, &d.a, a_, part, same(b), b);
+                side(buf, right, &d.b, b, part, same(b), b);
                 divide(buf, right.x, y);
             }
-            Row::Same(_, b) => side(buf, left, &d.b, b, part, Look::Same, b),
+            Row::Same(_, b) => side(buf, left, &d.b, b, part, same(b), b),
             Row::Changed(a_, b) if split => {
                 side(buf, left, &d.a, a_, part, Look::Old, NONE);
                 side(buf, right, &d.b, b, part, Look::New, b);
@@ -648,7 +661,8 @@ impl Ui {
         let Some((d, r)) = app.name_at(line, at) else { return };
         let mine = self.code.iter().find(|s| s.y == m.1 && (s.x..s.end).contains(&m.0)).map(|s| s.x);
         for s in self.code.iter().filter(|s| s.line == line && Some(s.x) == mine) {
-            s.tint(buf, &d.b, &r, fg(theme::LINK).add_modifier(Modifier::UNDERLINED));
+            let line = fg(theme::LINK).add_modifier(Modifier::UNDERLINED);
+            s.tint(buf, &d.b, |at| r.contains(&at).then_some(line));
         }
     }
 
@@ -657,13 +671,32 @@ impl Ui {
         let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
         paint(buf, r, theme::SIDE);
         let key = if self.command.is_some() { "cmd" } else { "ctrl" };
-        let edit = format!("고치는 중 · ctrl+s 저장 · esc 그만두기 · {key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기");
+        let edit = format!(
+            "고치는 중 · ctrl+s 저장 · esc 그만두기 · {key}+클릭 정의와 사용하는 곳 · ctrl+p 파일, ctrl+f 글자 찾기"
+        );
         let step = if app.view.as_ref().is_some_and(View::stepped) { " · n 다음 변경" } else { "" };
         let read = format!(
-            "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기{step} · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
+            "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일, ctrl+f 글자 찾기{step} · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
         );
         let t = if app.editing() { &edit } else { &read };
         put(buf, r.x + 2, r.y, r.right() - 1, &clip(t, r.width as usize - 4), fg(theme::SOFT));
+    }
+
+    /// 연 파일에서 찾는 동안에는 코드를 가리지 않게 맨 아랫줄에서 글자를 친다. 커서가 놓일 칸을 답한다
+    fn here(&self, app: &App, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let h = app.here.as_ref()?;
+        let a = buf.area;
+        let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
+        paint(buf, r, theme::ON);
+        let n = match h.hits.len() {
+            _ if h.query.is_empty() => String::new(),
+            0 => "맞는 곳이 없습니다 · ".into(),
+            n => format!("{}곳 중 {}번째 · ", number(n), number(h.pick + 1)),
+        };
+        let t = clip(&format!("{n}enter 다음 · ↑ 이전 · esc 닫기"), r.width as usize / 2);
+        let x = r.right() - 1 - width(&t) as u16;
+        put(buf, x, r.y, r.right(), &t, fg(theme::SOFT));
+        Some((ask(buf, r.x + 2, r.y, x - 1, &h.query, "이 파일에서 찾을 글자"), r.y))
     }
 
     fn tip(&mut self, app: &App, buf: &mut Buffer) {
@@ -857,6 +890,9 @@ impl Ui {
                 if let Some(f) = &mut app.find {
                     f.query.extend(s.chars().filter(|c| !c.is_control()));
                     app.search();
+                } else if let Some(h) = &mut app.here {
+                    h.query.extend(s.chars().filter(|c| !c.is_control() || *c == '\t'));
+                    app.look();
                 } else if app.uses.is_none() {
                     app.typed(&s);
                 }
@@ -895,7 +931,7 @@ impl Ui {
     fn back(&mut self, app: &mut App) {
         app.tip = None;
         self.esc = false;
-        if app.floating() {
+        if app.floating() || app.here.is_some() {
             app.dismiss();
         } else {
             app.go_back();
@@ -929,6 +965,8 @@ impl Ui {
             }
             return;
         }
+        // 맨 아랫줄에서 찾던 것은 닫고, 누른 일을 이어서 한다
+        app.dismiss();
         match hot {
             Some(Hot::Tab(t)) => self.choose(app, t),
             Some(Hot::Find) => app.start_find(),
@@ -977,6 +1015,15 @@ impl Ui {
         if app.find.is_some() {
             return self.find_key(app, k, ctrl);
         }
+        if let Some(h) = &mut app.here {
+            return match k.code {
+                KeyCode::Esc => app.dismiss(),
+                KeyCode::Enter | KeyCode::Down => app.aim(1),
+                KeyCode::Up => app.aim(-1),
+                _ if type_in(&mut h.query, k, ctrl) => app.look(),
+                _ => {}
+            };
+        }
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         // macOS 터미널은 Option+←를 Alt+B로 보낸다
         let back = alt && matches!(k.code, KeyCode::Left | KeyCode::Char('b' | 'ㅠ'));
@@ -1011,6 +1058,7 @@ impl Ui {
         }
         match k.code {
             KeyCode::Char('p' | 'ㅔ') if ctrl => app.start_find(),
+            KeyCode::Char('f' | 'ㄹ') if ctrl => app.start_search(),
             KeyCode::Char('d' | 'ㅇ') if ctrl => app.scroll(page / 2),
             KeyCode::Char('u' | 'ㅕ') if ctrl => app.scroll(-page / 2),
             _ if back => app.go_back(),
