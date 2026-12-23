@@ -335,7 +335,7 @@ fn the_marked_line_goes_away_when_edited() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ src/app");
+    s.click("▸ 📁 src/app");
     s.click("main.py");
     s.jump("named(a)");
     s.sees("1번 줄");
@@ -692,7 +692,7 @@ fn a_failed_save_keeps_the_letters() {
     write(&r.root, "d/a.py", "x = 1\n");
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ d ");
+    s.click("▸ 📁 d ");
     s.click("a.py");
     s.left_click(after(&s, "x = 1"));
     s.typed("0");

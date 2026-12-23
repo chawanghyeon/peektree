@@ -1,1139 +1,1139 @@
-icon	3d	29b6f6	730
-icon	abap	0288d1	184
-icon	abc	ff5722	641
-icon	actionscript	f44336	567
-icon	ada	0277bd	549
-icon	adobe-illustrator	ffb74d	543
-icon	adobe-photoshop	64b5f6	567
-icon	adobe-swc	e53935	368
-icon	adonis	7c4dff	572
-icon	advpl	7986cb	922
-icon	advpl-include	00bcd4	853
-icon	advpl-ptm	ef5350	923
-icon	advpl-tlpp	fbc02d	916
-icon	agent	ff5252	339
-icon	amplify	ff9800	247
-icon	android	8bc34a	482
-icon	angular	e53935	753
-icon	angular-component	1976d2	749
-icon	angular-directive	ab47bc	754
-icon	angular-guard	43a047	745
-icon	angular-interceptor	ff9800	660
-icon	angular-pipe	00897b	685
-icon	angular-resolver	43a047	745
-icon	angular-service	ffca28	697
-icon	antlr	f44336	900
-icon	apiblueprint	42a5f5	666
-icon	apollo	7e57c2	1083
-icon	applescript	78909c	590
-icon	apps-script	448aff	822
-icon	appveyor	00b8d4	912
-icon	appwrite	ff4081	508
-icon	architecture	66bb6a	657
-icon	arduino	0097a7	580
-icon	asciidoc	0097a7	514
-icon	assembly	ff6e40	310
-icon	astro	7c4dff	659
-icon	astro-config	7c4dff	483
-icon	astyle	ef5350	670
-icon	audio	ef5350	679
-icon	aurelia	c2185b	2361
-icon	authors	f44336	530
-icon	auto	cfd8dc	986
-icon	autohotkey	4caf50	538
-icon	autoit	1976d2	760
-icon	azure	29b6f6	718
-icon	azure-pipelines	1e88e5	815
-icon	babel	fdd835	846
-icon	ballerina	00bfa5	304
-icon	bashly	ff7043	493
-icon	bashly-settings	e0e0e0	474
-icon	bashly-strings	e0e0e0	603
-icon	bazel	81c784	391
-icon	bbx	f44336	516
-icon	beancount	e64a19	566
-icon	bench-js	ffca28	696
-icon	bench-jsx	00bcd4	686
-icon	bench-ts	0288d1	736
-icon	bibliography	f44336	601
-icon	bibtex-style	f44336	547
-icon	bicep	fbc02d	501
-icon	biome	42a5f5	623
-icon	bitbucket	1e88e5	883
-icon	bithound	e53935	806
-icon	blender	ff9800	718
-icon	blink	f9a825	1116
-icon	blitz	7c4dff	500
-icon	bower	f4511e	1666
-icon	brainfuck	ff4081	929
-icon	browserlist	ffca28	851
-icon	bruno	ffab40	659
-icon	buck	0277bd	709
-icon	bucklescript	26a69a	274
-icon	buildkite	00c853	300
-icon	bun	fff8e1	805
-icon	c	0288d1	426
-icon	c3	0288d1	816
-icon	cabal	0097a7	852
-icon	caddy	4fc3f7	622
-icon	cadence	00e676	426
-icon	cairo	f44336	788
-icon	cake	ff7043	545
-icon	capacitor	4fc3f7	592
-icon	capnp	c62828	627
-icon	cbx	2196f3	832
-icon	cds	0288d1	735
-icon	certificate	ff5722	408
-icon	changelog	8bc34a	779
-icon	chess	cfd8dc	373
-icon	chromatic	ff5722	921
-icon	chrome	42a5f5	1086
-icon	circleci	fafafa	649
-icon	citation	1e88e5	428
-icon	clangd	2979ff	465
-icon	claude	ff7043	1230
-icon	cline	42a5f5	530
-icon	clojure	7cb342	1392
-icon	cloudfoundry	78909c	1057
-icon	cmake	e53935	634
-icon	coala	90a4ae	941
-icon	cobol	0288d1	939
-icon	coconut	8d6e63	742
-icon	code-climate	eeeeee	455
-icon	codecov	ec407a	722
-icon	codeowners	afb42b	553
-icon	coderabbit-ai	f4511e	863
-icon	coffee	42a5f5	234
-icon	coldfusion	4dd0e1	358
-icon	coloredpetrinets	00bcd4	381
-icon	command	90a4ae	522
-icon	commitizen	64b5f6	554
-icon	commitlint	009688	596
-icon	concourse	2196f3	1050
-icon	conduct	cddc39	455
-icon	console	ff7043	254
-icon	container	00b0ff	657
-icon	contentlayer	651fff	1067
-icon	context	4db6ac	652
-icon	contributing	ffca28	279
-icon	controller	ffc107	615
-icon	copilot	fafafa	798
-icon	cpp	0288d1	480
-icon	craco	00bfa5	899
-icon	credits	9ccc65	88
-icon	crystal	cfd8dc	607
-icon	csharp	0288d1	480
-icon	css	7e57c2	517
-icon	css-map	7e57c2	455
-icon	cucumber	4caf50	868
-icon	cuda	7cb342	912
-icon	cue	448aff	1067
-icon	cursor	e0e0e0	333
-icon	cypress	00bfa5	888
-icon	d	f44336	533
-icon	dart	01579b	855
-icon	dart_generated	90a4ae	854
-icon	database	ffca28	337
-icon	deepsource	f44336	180
-icon	denizenscript	ffd54f	411
-icon	deno	cfd8dc	818
-icon	dependabot	448aff	405
-icon	dependencies-update	8bc34a	742
-icon	dhall	78909c	687
-icon	diff	42a5f5	454
-icon	dinophp	ff5252	889
-icon	disc	b0bec5	648
-icon	django	43a047	554
-icon	dll	42a5f5	537
-icon	docker	0288d1	569
-icon	doctex-installer	f57f17	460
-icon	document	42a5f5	283
-icon	dotjs	90a4ae	1026
-icon	drawio	fb8c00	261
-icon	drizzle	4caf50	601
-icon	drone	cfd8dc	866
-icon	dtx	f57f17	682
-icon	duc	ff5252	540
-icon	dune	f57c00	391
-icon	edge	ef6c00	911
-icon	editorconfig	fafafa	1353
-icon	ejs	ffca28	817
-icon	elixir	9575cd	530
-icon	elm	00b8d4	640
-icon	email	42a5f5	296
-icon	ember	ff5722	575
-icon	epub	8bc34a	486
-icon	erlang	f44336	536
-icon	esbuild	ffca28	640
-icon	eslint	3f51b5	626
-icon	excalidraw	5c6bc0	678
-icon	exe	e64a19	141
-icon	expo	cfd8dc	630
-icon	fastlane	aa00ff	1353
-icon	favicon	ffd54f	383
-icon	figma	f4511e	479
-icon	file	90a4ae	336
-icon	firebase	ff9100	839
-icon	flash	e53935	513
-icon	flow	90a4ae	538
-icon	folder	90a4ae	183
-icon	folder-admin	546e7a	702
-icon	folder-admin-open	546e7a	819
-icon	folder-android	8bc34a	608
-icon	folder-android-open	8bc34a	742
-icon	folder-angular	ff5252	424
-icon	folder-angular-open	ff5252	525
-icon	folder-animation	ec407a	936
-icon	folder-animation-open	ec407a	1029
-icon	folder-ansible	9e9e9e	767
-icon	folder-ansible-open	9e9e9e	851
-icon	folder-api	fbc02d	277
-icon	folder-api-open	fbc02d	436
-icon	folder-apollo	7e57c2	815
-icon	folder-apollo-open	7e57c2	976
-icon	folder-app	ef5350	239
-icon	folder-app-open	ef5350	392
-icon	folder-appwrite	ff4081	596
-icon	folder-appwrite-open	ff4081	717
-icon	folder-archive	ffa726	336
-icon	folder-archive-open	ffa726	444
-icon	folder-assembly	ff6e40	435
-icon	folder-assembly-open	ff6e40	581
-icon	folder-astro	7c4dff	613
-icon	folder-astro-open	7c4dff	768
-icon	folder-atom	1e88e5	944
-icon	folder-atom-open	1e88e5	1107
-icon	folder-attachment	9c27b0	422
-icon	folder-attachment-open	9c27b0	552
-icon	folder-audio	ef5350	337
-icon	folder-audio-open	ef5350	455
-icon	folder-aurelia	f06292	1124
-icon	folder-aurelia-open	f06292	1239
-icon	folder-aws	ffb300	421
-icon	folder-aws-open	ffb300	541
-icon	folder-azure-pipelines	1e88e5	497
-icon	folder-azure-pipelines-open	1e88e5	577
-icon	folder-backup	8d6e63	933
-icon	folder-backup-open	8d6e63	1087
-icon	folder-base	8d6e63	249
-icon	folder-base-open	8d6e63	408
-icon	folder-batch	bdbdbd	260
-icon	folder-batch-open	bdbdbd	409
-icon	folder-benchmark	1e88e5	828
-icon	folder-benchmark-open	1e88e5	972
-icon	folder-bibliography	a1887f	634
-icon	folder-bibliography-open	a1887f	752
-icon	folder-bicep	fbc02d	551
-icon	folder-bicep-open	fbc02d	666
-icon	folder-blender	ff9800	729
-icon	folder-blender-open	ff9800	814
-icon	folder-bloc	26a69a	409
-icon	folder-bloc-open	26a69a	513
-icon	folder-bluetooth	1e88e5	579
-icon	folder-bluetooth-open	1e88e5	740
-icon	folder-bower	8d6e63	1214
-icon	folder-bower-open	8d6e63	1342
-icon	folder-bruno	ff9800	477
-icon	folder-bruno-open	ff9800	587
-icon	folder-buildkite	4caf50	445
-icon	folder-buildkite-open	4caf50	593
-icon	folder-cart	009688	424
-icon	folder-cart-open	009688	574
-icon	folder-changesets	2196f3	697
-icon	folder-changesets-open	2196f3	792
-icon	folder-ci	0288d1	718
-icon	folder-ci-open	0288d1	848
-icon	folder-circleci	546e7a	767
-icon	folder-circleci-open	546e7a	848
-icon	folder-class	ef5350	306
-icon	folder-class-open	ef5350	471
-icon	folder-claude	ff7043	943
-icon	folder-claude-open	ff7043	1103
-icon	folder-client	039be5	303
-icon	folder-client-open	039be5	462
-icon	folder-cline	42a5f5	535
-icon	folder-cline-open	42a5f5	641
-icon	folder-cloud-functions	2196f3	458
-icon	folder-cloud-functions-open	2196f3	640
-icon	folder-cloudflare	ff8a65	461
-icon	folder-cloudflare-open	ff8a65	598
-icon	folder-cluster	26a69a	473
-icon	folder-cluster-open	26a69a	642
-icon	folder-cobol	0288d1	924
-icon	folder-cobol-open	0288d1	1066
-icon	folder-command	03a9f4	529
-icon	folder-command-open	b3e5fc	662
-icon	folder-components	c0ca33	357
-icon	folder-components-open	f0f4c3	490
-icon	folder-config	00acc1	685
-icon	folder-config-open	00acc1	766
-icon	folder-connection	00acc1	797
-icon	folder-connection-open	00acc1	885
-icon	folder-console	8bc34a	655
-icon	folder-console-open	8bc34a	763
-icon	folder-constant	607d8b	217
-icon	folder-constant-open	607d8b	374
-icon	folder-container	0288d1	801
-icon	folder-container-open	0288d1	967
-icon	folder-content	00bcd4	294
-icon	folder-content-open	00bcd4	449
-icon	folder-context	00897b	289
-icon	folder-context-open	00897b	450
-icon	folder-contract	448aff	767
-icon	folder-contract-open	448aff	946
-icon	folder-controller	ffc107	622
-icon	folder-controller-open	ffc107	705
-icon	folder-core	1976d2	386
-icon	folder-core-open	1976d2	553
-icon	folder-coverage	26a69a	626
-icon	folder-coverage-open	26a69a	729
-icon	folder-css	7e57c2	460
-icon	folder-css-open	7e57c2	627
-icon	folder-cue	448aff	997
-icon	folder-cue-open	448aff	1176
-icon	folder-cursor	e0e0e0	475
-icon	folder-cursor-open	e0e0e0	592
-icon	folder-custom	ff7043	370
-icon	folder-custom-open	ff7043	516
-icon	folder-cypress	009688	947
-icon	folder-cypress-open	009688	1053
-icon	folder-dal	f44336	840
-icon	folder-dal-open	f44336	964
-icon	folder-dart	2196f3	467
-icon	folder-dart-open	2196f3	584
-icon	folder-database	ffca28	669
-icon	folder-database-open	ffca28	775
-icon	folder-debug	f9a825	503
-icon	folder-debug-open	f9a825	637
-icon	folder-decorators	ab47bc	897
-icon	folder-decorators-open	ab47bc	1000
-icon	folder-delta	ec407a	522
-icon	folder-delta-open	ec407a	702
-icon	folder-deprecated	bdbdbd	340
-icon	folder-deprecated-open	bdbdbd	440
-icon	folder-desktop	039be5	344
-icon	folder-desktop-open	039be5	495
-icon	folder-development	0288d1	886
-icon	folder-development-open	0288d1	1019
-icon	folder-directive	f44336	525
-icon	folder-directive-open	f44336	679
-icon	folder-dist	ffcdd2	307
-icon	folder-dist-open	ffcdd2	429
-icon	folder-docker	039be5	601
-icon	folder-docker-open	039be5	709
-icon	folder-docs	0277bd	346
-icon	folder-docs-open	0277bd	491
-icon	folder-download	4caf50	378
-icon	folder-download-open	4caf50	543
-icon	folder-drizzle	4caf50	761
-icon	folder-drizzle-open	4caf50	872
-icon	folder-dump	757575	370
-icon	folder-dump-open	757575	481
-icon	folder-eas	bdbdbd	559
-icon	folder-eas-open	bdbdbd	690
-icon	folder-element	ab47bc	851
-icon	folder-element-open	ab47bc	1001
-icon	folder-enum	26a69a	314
-icon	folder-enum-open	26a69a	478
-icon	folder-environment	66bb6a	418
-icon	folder-environment-open	66bb6a	567
-icon	folder-error	ef5350	473
-icon	folder-error-open	ef5350	604
-icon	folder-eslint	5c6bc0	662
-icon	folder-eslint-open	5c6bc0	796
-icon	folder-event	fbc02d	413
-icon	folder-event-open	fbc02d	529
-icon	folder-examples	009688	539
-icon	folder-examples-open	009688	661
-icon	folder-expo	1976d2	601
-icon	folder-expo-open	1976d2	757
-icon	folder-export	ff8a65	464
-icon	folder-export-open	ff8a65	591
-icon	folder-fastlane	1e88e5	1098
-icon	folder-fastlane-open	1e88e5	1206
-icon	folder-favicon	fbc02d	441
-icon	folder-favicon-open	fbc02d	544
-icon	folder-features	689f38	759
-icon	folder-features-open	689f38	848
-icon	folder-filter	7e57c2	333
-icon	folder-filter-open	7e57c2	489
-icon	folder-firebase	ff9100	774
-icon	folder-firebase-open	ff9100	899
-icon	folder-firestore	2196f3	486
-icon	folder-firestore-open	2196f3	604
-icon	folder-flow	546e7a	642
-icon	folder-flow-open	546e7a	813
-icon	folder-flutter	03a9f4	407
-icon	folder-flutter-open	03a9f4	517
-icon	folder-font	ff5252	498
-icon	folder-font-open	ff5252	630
-icon	folder-forgejo	757575	644
-icon	folder-forgejo-open	757575	789
-icon	folder-form	9c27b0	439
-icon	folder-form-open	9c27b0	556
-icon	folder-functions	0288d1	753
-icon	folder-functions-open	0288d1	880
-icon	folder-gamemaker	26a69a	421
-icon	folder-gamemaker-open	26a69a	555
-icon	folder-gemini-ai	42a5f5	504
-icon	folder-gemini-ai-open	42a5f5	663
-icon	folder-generator	ef5350	695
-icon	folder-generator-open	ef5350	829
-icon	folder-gh-workflows	546e7a	330
-icon	folder-gh-workflows-open	546e7a	509
-icon	folder-git	ff7043	577
-icon	folder-git-open	ff7043	686
-icon	folder-gitea	689f38	494
-icon	folder-gitea-open	689f38	583
-icon	folder-gitea-workflows	689f38	335
-icon	folder-gitea-workflows-open	689f38	518
-icon	folder-github	546e7a	810
-icon	folder-github-open	546e7a	924
-icon	folder-gitlab	757575	737
-icon	folder-gitlab-open	757575	822
-icon	folder-global	5c6bc0	821
-icon	folder-global-open	5c6bc0	949
-icon	folder-go	00acc1	703
-icon	folder-go-open	00acc1	838
-icon	folder-godot	42a5f5	794
-icon	folder-godot-open	42a5f5	920
-icon	folder-gradle	0097a7	730
-icon	folder-gradle-open	0097a7	785
-icon	folder-graphql	ec407a	929
-icon	folder-graphql-open	ec407a	1084
-icon	folder-guard	43a047	487
-icon	folder-guard-open	43a047	574
-icon	folder-gulp	ff5252	389
-icon	folder-gulp-open	ff5252	526
-icon	folder-helm	00acc1	890
-icon	folder-helm-open	00acc1	1008
-icon	folder-helper	afb42b	543
-icon	folder-helper-open	afb42b	677
-icon	folder-home	ff5252	389
-icon	folder-home-open	ff5252	488
-icon	folder-hook	7e57c2	507
-icon	folder-hook-open	7e57c2	694
-icon	folder-husky	607d8b	693
-icon	folder-husky-open	607d8b	816
-icon	folder-i18n	5c6bc0	776
-icon	folder-i18n-open	5c6bc0	932
-icon	folder-images	009688	430
-icon	folder-images-open	009688	603
-icon	folder-import	afb42b	508
-icon	folder-import-open	afb42b	645
-icon	folder-include	039be5	513
-icon	folder-include-open	039be5	644
-icon	folder-input	00acc1	433
-icon	folder-input-open	00acc1	600
-icon	folder-instructions	00b8d4	326
-icon	folder-instructions-open	00b8d4	441
-icon	folder-intellij	546e7a	816
-icon	folder-intellij-open	546e7a	934
-icon	folder-interceptor	ff9800	392
-icon	folder-interceptor-open	ff9800	520
-icon	folder-interface	1976d2	320
-icon	folder-interface-open	1976d2	484
-icon	folder-ios	78909c	384
-icon	folder-ios-open	78909c	531
-icon	folder-java	ef5350	327
-icon	folder-java-open	ef5350	479
-icon	folder-javascript	ffca28	490
-icon	folder-javascript-open	ffca28	652
-icon	folder-jinja	e0e0e0	496
-icon	folder-jinja-open	e0e0e0	598
-icon	folder-job	ffa000	499
-icon	folder-job-open	ffecb3	591
-icon	folder-json	f9a825	506
-icon	folder-json-open	f9a825	668
-icon	folder-jupyter	ff9800	634
-icon	folder-jupyter-open	ff9800	743
-icon	folder-keys	26a69a	445
-icon	folder-keys-open	26a69a	603
-icon	folder-kotlin	9c27b0	278
-icon	folder-kotlin-open	9c27b0	425
-icon	folder-kubernetes	448aff	965
-icon	folder-kubernetes-open	448aff	1105
-icon	folder-kusto	1e88e5	517
-icon	folder-kusto-open	1e88e5	648
-icon	folder-layout	039be5	239
-icon	folder-layout-open	039be5	382
-icon	folder-lefthook	607d8b	793
-icon	folder-lefthook-open	607d8b	906
-icon	folder-less	0277bd	410
-icon	folder-less-open	0277bd	591
-icon	folder-lib	c0ca33	560
-icon	folder-lib-open	c0ca33	705
-icon	folder-license	ff5722	739
-icon	folder-license-open	ff5722	815
-icon	folder-link	7e57c2	719
-icon	folder-link-open	7e57c2	879
-icon	folder-linux	f9a825	625
-icon	folder-linux-open	f9a825	744
-icon	folder-liquibase	f44336	840
-icon	folder-liquibase-open	f44336	937
-icon	folder-log	afb42b	279
-icon	folder-log-open	afb42b	415
-icon	folder-lottie	00bfa5	543
-icon	folder-lottie-open	a7ffeb	637
-icon	folder-lua	42a5f5	708
-icon	folder-lua-open	42a5f5	825
-icon	folder-luau	42a5f5	564
-icon	folder-luau-open	42a5f5	657
-icon	folder-macos	546e7a	607
-icon	folder-macos-open	546e7a	695
-icon	folder-mail	ff5252	440
-icon	folder-mail-open	ff5252	541
-icon	folder-mappings	afb42b	296
-icon	folder-mappings-open	afb42b	465
-icon	folder-markdown	0277bd	381
-icon	folder-markdown-open	0277bd	516
-icon	folder-mercurial	78909c	751
-icon	folder-mercurial-open	cfd8dc	845
-icon	folder-messages	ff9800	347
-icon	folder-messages-open	ff9800	422
-icon	folder-meta	7cb342	324
-icon	folder-meta-open	7cb342	451
-icon	folder-metro	ef5350	826
-icon	folder-metro-open	ef5350	968
-icon	folder-middleware	5c6bc0	485
-icon	folder-middleware-open	c5cae9	611
-icon	folder-migrations	ec407a	775
-icon	folder-migrations-open	ec407a	896
-icon	folder-mjml	ff5722	479
-icon	folder-mjml-open	ff5722	641
-icon	folder-mobile	ff5252	340
-icon	folder-mobile-open	ff5252	471
-icon	folder-mock	8d6e63	454
-icon	folder-mock-open	8d6e63	567
-icon	folder-mojo	ff7043	637
-icon	folder-mojo-open	ff7043	768
-icon	folder-molecule	ff9800	898
-icon	folder-molecule-open	ff9800	1038
-icon	folder-moon	7e57c2	719
-icon	folder-moon-open	7e57c2	789
-icon	folder-netlify	26a69a	517
-icon	folder-netlify-open	26a69a	690
-icon	folder-next	546e7a	640
-icon	folder-next-open	546e7a	748
-icon	folder-nginx	388e3c	487
-icon	folder-nginx-open	388e3c	610
-icon	folder-node	8bc34a	352
-icon	folder-node-open	8bc34a	470
-icon	folder-nuxt	546e7a	649
-icon	folder-nuxt-open	546e7a	809
-icon	folder-obsidian	673ab7	746
-icon	folder-obsidian-open	673ab7	890
-icon	folder-open	90a4ae	350
-icon	folder-opencode	607d8b	227
-icon	folder-opencode-open	607d8b	332
-icon	folder-organism	009688	428
-icon	folder-organism-open	009688	577
-icon	folder-other	ff7043	642
-icon	folder-other-open	ffccbc	774
-icon	folder-packages	1e88e5	455
-icon	folder-packages-open	1e88e5	588
-icon	folder-pdf	ef5350	589
-icon	folder-pdf-open	ffcdd2	715
-icon	folder-pdm	9575cd	697
-icon	folder-pdm-open	9575cd	847
-icon	folder-php	1e88e5	397
-icon	folder-php-open	1e88e5	547
-icon	folder-phpmailer	ffd180	513
-icon	folder-phpmailer-open	ffd180	627
-icon	folder-pipe	00897b	290
-icon	folder-pipe-open	00897b	453
-icon	folder-plastic	ff9800	765
-icon	folder-plastic-open	ff9800	885
-icon	folder-plugin	0288d1	472
-icon	folder-plugin-open	b3e5fc	592
-icon	folder-policy	0288d1	689
-icon	folder-policy-open	0288d1	854
-icon	folder-postman	ff6e40	622
-icon	folder-postman-open	ff6e40	726
-icon	folder-powershell	03a9f4	608
-icon	folder-powershell-open	03a9f4	715
-icon	folder-prisma	00bfa5	765
-icon	folder-prisma-open	00bfa5	892
-icon	folder-private	ff5252	705
-icon	folder-private-open	ff5252	820
-icon	folder-project	1e88e5	720
-icon	folder-project-open	1e88e5	840
-icon	folder-prompts	5c6bc0	785
-icon	folder-prompts-open	5c6bc0	910
-icon	folder-proto	ff7043	403
-icon	folder-proto-open	ff7043	534
-icon	folder-public	039be5	966
-icon	folder-public-open	039be5	1112
-icon	folder-python	42a5f5	689
-icon	folder-python-open	42a5f5	817
-icon	folder-pytorch	f4511e	685
-icon	folder-pytorch-open	f4511e	832
-icon	folder-quasar	1976d2	1004
-icon	folder-quasar-open	1976d2	1133
-icon	folder-queue	039be5	310
-icon	folder-queue-open	039be5	454
-icon	folder-r	1976d2	909
-icon	folder-r-open	90caf9	1001
-icon	folder-redis	ef5350	733
-icon	folder-redis-open	ef5350	848
-icon	folder-repository	43a047	438
-icon	folder-repository-open	43a047	569
-icon	folder-resolver	43a047	522
-icon	folder-resolver-open	43a047	650
-icon	folder-resource	fbc02d	322
-icon	folder-resource-open	fbc02d	446
-icon	folder-review	2196f3	792
-icon	folder-review-open	2196f3	896
-icon	folder-robot	ff5252	402
-icon	folder-robot-open	ff5252	538
-icon	folder-routes	43a047	548
-icon	folder-routes-open	43a047	686
-icon	folder-rules	ef5350	517
-icon	folder-rules-open	ef5350	652
-icon	folder-rust	ff7043	359
-icon	folder-rust-open	ff7043	500
-icon	folder-salt	03a9f4	292
-icon	folder-salt-open	03a9f4	393
-icon	folder-sandbox	1e88e5	572
-icon	folder-sandbox-open	1e88e5	706
-icon	folder-sass	f06292	864
-icon	folder-sass-open	f06292	977
-icon	folder-scala	f44336	511
-icon	folder-scala-open	f44336	683
-icon	folder-scons	ef5350	298
-icon	folder-scons-open	ef5350	474
-icon	folder-scrap	bdbdbd	270
-icon	folder-scrap-open	bdbdbd	379
-icon	folder-scripts	546e7a	439
-icon	folder-scripts-open	546e7a	568
-icon	folder-secure	f9a825	438
-icon	folder-secure-open	f9a825	538
-icon	folder-seeders	43a047	661
-icon	folder-seeders-open	43a047	731
-icon	folder-server	fbc02d	303
-icon	folder-server-open	fbc02d	439
-icon	folder-serverless	ef5350	445
-icon	folder-serverless-open	ef5350	571
-icon	folder-shader	ab47bc	648
-icon	folder-shader-open	ab47bc	795
-icon	folder-shared	ab47bc	448
-icon	folder-shared-open	ab47bc	573
-icon	folder-simulations	ab47bc	851
-icon	folder-simulations-open	ab47bc	952
-icon	folder-skills	ff8f00	355
-icon	folder-skills-open	ff8f00	437
-icon	folder-snapcraft	66bb6a	636
-icon	folder-snapcraft-open	66bb6a	788
-icon	folder-snippet	ff9800	701
-icon	folder-snippet-open	ff9800	801
-icon	folder-src	4caf50	888
-icon	folder-src-open	4caf50	1018
-icon	folder-src-tauri	26c6da	931
-icon	folder-src-tauri-open	ffca28	1012
-icon	folder-stack	ffa726	346
-icon	folder-stack-open	ffa726	480
-icon	folder-stencil	448aff	329
-icon	folder-stencil-open	448aff	463
-icon	folder-store	ff7043	292
-icon	folder-store-open	ff7043	430
-icon	folder-storybook	ff4081	631
-icon	folder-storybook-open	ff4081	785
-icon	folder-stylus	c0ca33	744
-icon	folder-stylus-open	c0ca33	888
-icon	folder-sublime	ffa726	483
-icon	folder-sublime-open	ffa726	559
-icon	folder-supabase	66bb6a	434
-icon	folder-supabase-open	66bb6a	527
-icon	folder-svelte	ff5722	844
-icon	folder-svelte-open	ff5722	952
-icon	folder-svg	ffb300	828
-icon	folder-svg-open	ffb300	931
-icon	folder-swift	f4511e	726
-icon	folder-swift-open	f4511e	846
-icon	folder-syntax	ef5350	717
-icon	folder-syntax-open	ef5350	827
-icon	folder-target	546e7a	1137
-icon	folder-target-open	546e7a	1304
-icon	folder-taskfile	4db6ac	353
-icon	folder-taskfile-open	4db6ac	470
-icon	folder-tasks	5c6bc0	475
-icon	folder-tasks-open	5c6bc0	643
-icon	folder-television	fbc02d	320
-icon	folder-television-open	fbc02d	481
-icon	folder-temp	0097a7	944
-icon	folder-temp-open	0097a7	1072
-icon	folder-template	8d6e63	244
-icon	folder-template-open	8d6e63	379
-icon	folder-terraform	5c6bc0	612
-icon	folder-terraform-open	5c6bc0	723
-icon	folder-test	00bfa5	379
-icon	folder-test-open	00bfa5	546
-icon	folder-theme	1e88e5	740
-icon	folder-theme-open	bbdefb	852
-icon	folder-toc	2196f3	483
-icon	folder-toc-open	2196f3	633
-icon	folder-tools	1e88e5	593
-icon	folder-tools-open	1e88e5	724
-icon	folder-trash	f44336	290
-icon	folder-trash-open	f44336	418
-icon	folder-trigger	ffc107	426
-icon	folder-trigger-open	ffc107	574
-icon	folder-turborepo	546e7a	987
-icon	folder-turborepo-open	546e7a	1118
-icon	folder-typescript	0288d1	441
-icon	folder-typescript-open	0288d1	613
-icon	folder-ui	ab47bc	225
-icon	folder-ui-open	ab47bc	356
-icon	folder-unity	2196f3	769
-icon	folder-unity-open	2196f3	883
-icon	folder-update	43a047	926
-icon	folder-update-open	43a047	1085
-icon	folder-upload	ff7043	351
-icon	folder-upload-open	ff7043	513
-icon	folder-utils	7cb342	335
-icon	folder-utils-open	7cb342	447
-icon	folder-vercel	546e7a	389
-icon	folder-vercel-open	546e7a	531
-icon	folder-verdaccio	00897b	586
-icon	folder-verdaccio-open	00897b	705
-icon	folder-video	ff9800	318
-icon	folder-video-open	ff9800	413
-icon	folder-views	ff7043	578
-icon	folder-views-open	ff7043	691
-icon	folder-vm	039be5	279
-icon	folder-vm-open	039be5	411
-icon	folder-vscode	42a5f5	590
-icon	folder-vscode-open	42a5f5	685
-icon	folder-vue	009688	592
-icon	folder-vue-open	009688	726
-icon	folder-vuepress	41b883	520
-icon	folder-vuepress-open	41b883	628
-icon	folder-wakatime	f5f5f5	597
-icon	folder-wakatime-open	f5f5f5	702
-icon	folder-webpack	03a9f4	799
-icon	folder-webpack-open	03a9f4	902
-icon	folder-windows	2196f3	257
-icon	folder-windows-open	bbdefb	372
-icon	folder-wordpress	0277bd	1097
-icon	folder-wordpress-open	0277bd	1233
-icon	folder-yarn	0288d1	616
-icon	folder-yarn-open	0288d1	780
-icon	folder-zeabur	7e57c2	270
-icon	folder-zeabur-open	d1c4e9	397
-icon	folder-zed	536dfe	469
-icon	folder-zed-open	536dfe	609
-icon	font	f44336	432
-icon	forth	ef5350	232
-icon	fortran	ff7043	230
-icon	foxpro	fbc02d	1523
-icon	freemarker	2196f3	293
-icon	fsharp	0288d1	517
-icon	fusebox	fafafa	1860
-icon	gamemaker	26a69a	392
-icon	garden	4db6ac	285
-icon	gatsby	6a1b9a	1395
-icon	gcp	448aff	875
-icon	gemfile	e53935	684
-icon	gemini	81c784	1088
-icon	gemini-ai	448aff	507
-icon	git	e64a19	680
-icon	github-sponsors	f06292	584
-icon	gitlab	e53935	953
-icon	gitpod	ffa726	634
-icon	gleam	ea80fc	667
-icon	gnuplot	1e88e5	378
-icon	go	00acc1	641
-icon	go-mod	ec407a	694
-icon	godot	42a5f5	761
-icon	godot-assets	66bb6a	760
-icon	google	448aff	975
-icon	gradle	0097a7	445
-icon	grafana-alloy	ff6f00	957
-icon	grain	f57f17	753
-icon	graphcool	4caf50	995
-icon	graphql	ec407a	1011
-icon	gridsome	00bfa5	720
-icon	groovy	26c6da	920
-icon	grunt	f9a825	2284
-icon	gulp	e53935	381
-icon	h	0288d1	210
-icon	hack	607d8b	385
-icon	hadolint	1a237e	1086
-icon	haml	f4511e	797
-icon	handlebars	ff7043	422
-icon	happo	00bfa5	528
-icon	hardhat	ffd600	444
-icon	harmonix	536dfe	343
-icon	haskell	ffa726	441
-icon	haxe	fb8c00	1175
-icon	hcl	eceff1	478
-icon	helm	00acc1	935
-icon	heroku	7e57c2	397
-icon	hex	26a69a	344
-icon	hip	f44336	273
-icon	histoire	1de9b6	382
-icon	hjson	8bc34a	709
-icon	horusec	e64a19	1049
-icon	hosts	cfd8dc	207
-icon	hpp	0288d1	243
-icon	html	e65100	602
-icon	http	e53935	1127
-icon	huff	cfd8dc	484
-icon	hurl	ec407a	248
-icon	husky	90a4ae	826
-icon	i18n	7986cb	630
-icon	idris	f44336	885
-icon	ifanr-cloud	0288d1	647
-icon	image	26a69a	546
-icon	imba	ffc400	633
-icon	installation	ff5722	150
-icon	instructions	00b8d4	296
-icon	ionic	448aff	869
-icon	istanbul	fdd835	555
-icon	jar	f44336	301
-icon	java	f44336	236
-icon	javaclass	1e88e5	238
-icon	javascript	ffca28	222
-icon	javascript-map	ffca28	266
-icon	jenkins	f0d6b7	2136
-icon	jest	f4511e	815
-icon	jinja	bdbdbd	418
-icon	jsconfig	ffca28	370
-icon	json	f9a825	479
-icon	json_schema	f9a825	649
-icon	jsr	fdd835	168
-icon	julia	c62828	773
-icon	jupyter	f57c00	814
-icon	just	ef5350	702
-icon	karma	4db6ac	624
-icon	kcl	26c6da	830
-icon	key	26a69a	425
-icon	keystatic	78909c	913
-icon	kivy	90a4ae	587
-icon	kl	29b6f6	697
-icon	knip	ef6c00	720
-icon	kotlin	d302f9	920
-icon	kubernetes	448aff	1043
-icon	kusto	1e88e5	452
-icon	label	ffb300	477
-icon	laravel	ff5252	832
-icon	latexmk	00bfa5	557
-icon	lbx	4caf50	894
-icon	lean	448aff	581
-icon	lefthook	f44336	789
-icon	lerna	448aff	673
-icon	less	0277bd	423
-icon	liara	58d2df	1432
-icon	lib	8bc34a	313
-icon	license	ff5722	721
-icon	lighthouse	f4511e	539
-icon	lilypond	66bb6a	447
-icon	lintstaged	ff5252	764
-icon	liquid	29b6f6	477
-icon	lisp	ef5350	835
-icon	livescript	0277bd	297
-icon	lock	ffd54f	392
-icon	log	afb42b	273
-icon	lolcode	ef5350	697
-icon	lottie	00bfa5	377
-icon	lua	42a5f5	710
-icon	luau	03a9f4	641
-icon	lynx	ff3d00	730
-icon	lyric	50c5ef	329
-icon	macaulay2	d32f2f	227
-icon	makefile	ef5350	441
-icon	markdoc	78909c	225
-icon	markdoc-config	757575	307
-icon	markdown	42a5f5	308
-icon	markdownlint	42a5f5	399
-icon	markojs	ffc107	926
-icon	mathematica	f44336	1328
-icon	maven	ab47bc	662
-icon	mdsvex	ff5722	297
-icon	mdx	ffca28	298
-icon	mercurial	78909c	676
-icon	merlin	42a5f5	802
-icon	mermaid	ff4081	464
-icon	meson	3f51b5	725
-icon	metro	ef5350	821
-icon	minecraft	4caf50	101
-icon	minecraft-fabric	dbd0b4	421
-icon	mint	43a047	659
-icon	mist	2196f3	478
-icon	mjml	ff5722	707
-icon	mocha	a1887f	647
-icon	modernizr	e91e63	224
-icon	mojo	ff7043	684
-icon	moon	7e57c2	731
-icon	moonscript	fbc02d	952
-icon	mrpack	4caf50	1310
-icon	mxml	ffa726	495
-icon	nano-staged	b0bec5	699
-icon	ndst	0097a7	888
-icon	nest	ff1744	727
-icon	netlify	00bfa5	408
-icon	next	cfd8dc	808
-icon	nextflow	00bfa5	683
-icon	nginx	43a047	467
-icon	nim	ffca28	413
-icon	nix	1976d2	1052
-icon	nodejs	8bc34a	642
-icon	nodemon	8bc34a	551
-icon	npm	e53935	70
-icon	nuget	0288d1	642
-icon	nunjucks	388e3c	278
-icon	nuxt	00e676	611
-icon	nx	039be5	628
-icon	objective-c	ffab40	401
-icon	objective-cpp	ffab40	456
-icon	ocaml	ff9800	584
-icon	odin	448aff	967
-icon	onnx	40c4ff	774
-icon	opa	78909c	800
-icon	opam	ff9800	476
-icon	openapi	8bc34a	1294
-icon	opencode	cfd8dc	123
-icon	opentofu	fafafa	738
-icon	otne	00bfa5	858
-icon	oxc	00b8d4	476
-icon	packship	9575cd	1115
-icon	palette	4fc3f7	813
-icon	panda	ffd740	563
-icon	parcel	ffb74d	817
-icon	pascal	0288d1	595
-icon	pawn	ef6c00	317
-icon	payload	cfd8dc	568
-icon	pdf	ef5350	713
-icon	pdm	9575cd	452
-icon	peg	0277bd	458
-icon	percy	ba68c8	811
-icon	perl	ba68c8	996
-icon	php	1e88e5	876
-icon	php-cs-fixer	ff7043	654
-icon	phpstan	5c6bc0	1297
-icon	phpunit	5c6bc0	659
-icon	pinejs	388e3c	670
-icon	pipeline	f57f17	854
-icon	pkl	689f38	1313
-icon	plastic	ff9800	731
-icon	playwright	4caf50	900
-icon	plop	00bfa5	433
-icon	pm2-ecosystem	aa00ff	1928
-icon	pnpm	e0e0e0	122
-icon	poetry	29b6f6	713
-icon	postcss	e53935	1274
-icon	posthtml	f57f17	948
-icon	powerpoint	e64a19	479
-icon	powershell	03a9f4	618
-icon	pre-commit	ffb74d	634
-icon	prettier	26a69a	256
-icon	prisma	00bfa5	684
-icon	processing	536dfe	456
-icon	prolog	ef5350	968
-icon	prompt	7986cb	684
-icon	proto	03a9f4	663
-icon	protractor	d32f2f	1003
-icon	pug	ffe0b2	1446
-icon	puppet	fbc02d	290
-icon	puppeteer	00bfa5	623
-icon	purescript	42a5f5	438
-icon	python	0288d1	725
-icon	python-misc	757575	505
-icon	pytorch	f4511e	756
-icon	qsharp	fbc02d	850
-icon	quarto	82b1ff	524
-icon	quasar	1976d2	963
-icon	quokka	ff6d00	59
-icon	r	1976d2	781
-icon	racket	e53935	922
-icon	raml	42a5f5	279
-icon	razor	42a5f5	948
-icon	rbxmk	00c853	803
-icon	rc	0288d1	449
-icon	react	00bcd4	1159
-icon	react_ts	0288d1	1240
-icon	readme	42a5f5	581
-icon	reason	f44336	232
-icon	red	e53935	853
-icon	regedit	039be5	496
-icon	remark	ef5350	611
-icon	remix	b0bec5	381
-icon	renovate	ffb300	544
-icon	replit	ff6d00	133
-icon	rescript	ef5350	471
-icon	rescript-interface	ef5350	564
-icon	restql	1a237e	1567
-icon	riot	e53935	424
-icon	roadmap	26a69a	214
-icon	roblox	42a5f5	725
-icon	robot	00bfa5	377
-icon	robots	ff5252	533
-icon	rocket	ef5350	684
-icon	rolldown	f4511e	507
-icon	rollup	f44336	659
-icon	rome	ffc400	753
-icon	routing	43a047	319
-icon	rspec	ff1744	1323
-icon	rstack	ff6d00	830
-icon	rubocop	b0bec5	478
-icon	ruby	f44336	872
-icon	ruff	43a047	139
-icon	rust	ff7043	763
-icon	safetensors	00897b	1060
-icon	salt	03a9f4	170
-icon	san	b3e5fc	884
-icon	sas	039be5	766
-icon	sass	ec407a	841
-icon	sbt	0277bd	538
-icon	scala	f44336	848
-icon	scheme	f44336	573
-icon	scons	c62828	215
-icon	screwdriver	0288d1	792
-icon	search	42a5f5	647
-icon	semantic-release	f5f5f5	949
-icon	semgrep	00bfa5	572
-icon	sentry	f06292	939
-icon	sequelize	4fc3f7	1538
-icon	serverless	ef5350	320
-icon	settings	42a5f5	970
-icon	shader	ab47bc	599
-icon	shellcheck	c5cae9	1304
-icon	simulink	ff6e40	322
-icon	siyuan	e53935	340
-icon	sketch	ffc107	798
-icon	skill	ff8f00	290
-icon	slim	f57f17	554
-icon	slint	2979ff	343
-icon	slug	f9a825	847
-icon	smarty	ffca28	607
-icon	sml	f44336	277
-icon	snakemake	00897b	680
-icon	snapcraft	81c784	523
-icon	snowpack	cfd8dc	508
-icon	snyk	607d8b	1099
-icon	solidity	0288d1	534
-icon	sonarcloud	ef6c00	820
-icon	spwn	e040fb	748
-icon	stackblitz	2196f3	238
-icon	stan	e53935	822
-icon	steadybit	e53935	912
-icon	stencil	448aff	220
-icon	stitches	cfd8dc	1482
-icon	storybook	ff4081	708
-icon	stryker	ef5350	846
-icon	sty	b388ff	659
-icon	stylable	66bb6a	915
-icon	stylelint	cfd8dc	946
-icon	stylus	c0ca33	621
-icon	sublime	ffb74d	552
-icon	subtitles	ff9800	188
-icon	supabase	66bb6a	370
-icon	svelte	ff5722	867
-icon	svelte_js	ffca28	873
-icon	svelte_ts	0288d1	914
-icon	svg	ffb300	621
-icon	svgo	0288d1	929
-icon	svgr	ffb300	1048
-icon	swagger	43a047	949
-icon	sway	00e676	513
-icon	swc	ffca28	671
-icon	swift	ff6e40	688
-icon	syncpack	8bc34a	924
-icon	table	8bc34a	534
-icon	tailwindcss	4db6ac	393
-icon	tape	ba68c8	356
-icon	taskfile	4db6ac	275
-icon	tauri	26c6da	954
-icon	taze	00c853	688
-icon	tcl	ef5350	575
-icon	teal	00acc1	531
-icon	templ	ffd54f	541
-icon	template	90a4ae	478
-icon	terraform	5c6bc0	378
-icon	test-js	ffca28	675
-icon	test-jsx	00bcd4	694
-icon	test-ts	0288d1	723
-icon	tex	2196f3	684
-icon	textlint	00e5ff	146
-icon	tilt	4caf50	248
-icon	tldraw	b0bec5	370
-icon	tobi	c2185b	124
-icon	tobimake	c2185b	274
-icon	toc	2196f3	275
-icon	todo	7cb342	744
-icon	toml	ef5350	131
-icon	toon	ffc107	156
-icon	travis	f4edae	2835
-icon	tree	7cb342	103
-icon	trigger	4caf50	438
-icon	tsconfig	0288d1	373
-icon	tsdoc	43a047	444
-icon	tsdown	9e9e9e	833
-icon	tsil	795548	126
-icon	tune	fbc02d	172
-icon	turborepo	cfd8dc	1451
-icon	twig	8bc34a	774
-icon	twine	69f0ae	446
-icon	typedoc	aa00ff	695
-icon	typescript	0288d1	229
-icon	typescript-def	0288d1	223
-icon	typst	0097a7	261
-icon	uiua	64b5f6	1159
-icon	umi	2196f3	993
-icon	uml	f06292	1012
-icon	unity	42a5f5	462
-icon	unlicense	ff5722	833
-icon	unocss	b0bec5	572
-icon	url	42a5f5	602
-icon	uv	e040fb	127
-icon	vagrant	2979ff	989
-icon	vala	9575cd	679
-icon	vanilla-extract	f06292	819
-icon	varnish	0288d1	618
-icon	vedic	ff3d00	916
-icon	velite	26a69a	570
-icon	velocity	0288d1	812
-icon	vercel	cfd8dc	224
-icon	verdaccio	00897b	451
-icon	verified	8bc34a	569
-icon	verilog	ff7043	391
-icon	verse	cfd8dc	372
-icon	vfl	f4511e	863
-icon	video	ff9800	301
-icon	vim	43a047	173
-icon	virtual	039be5	106
-icon	visualstudio	ab47bc	605
-icon	vite	aa00ff	402
-icon	vitest	00e676	530
-icon	vlang	039be5	774
-icon	vscode	2196f3	666
-icon	vue	41b883	760
-icon	vue-config	757575	594
-icon	wakatime	f5f5f5	793
-icon	wallaby	4caf50	80
-icon	wally	ffcc80	1321
-icon	warp	cfd8dc	403
-icon	watchman	304ffe	1303
-icon	webassembly	7c4dff	248
-icon	webhint	1e88e5	587
-icon	webpack	90caf9	1122
-icon	wepy	4caf50	751
-icon	werf	1e88e5	1144
-icon	windicss	42a5f5	593
-icon	wolframlanguage	e53935	1512
-icon	word	01579b	543
-icon	wrangler	f57f17	344
-icon	wxt	00c853	560
-icon	xaml	42a5f5	523
-icon	xmake	009688	1153
-icon	xml	8bc34a	532
-icon	yaml	ff5252	285
-icon	yang	42a5f5	862
-icon	yarn	0288d1	556
-icon	zeabur	cfd8dc	211
-icon	zig	f9a825	387
-icon	zip	afb42b	218
-icon	zizmor	f44336	1447
+icon	3d	730
+icon	abap	184
+icon	abc	641
+icon	actionscript	567
+icon	ada	549
+icon	adobe-illustrator	543
+icon	adobe-photoshop	567
+icon	adobe-swc	368
+icon	adonis	572
+icon	advpl	922
+icon	advpl-include	853
+icon	advpl-ptm	923
+icon	advpl-tlpp	916
+icon	agent	339
+icon	amplify	247
+icon	android	482
+icon	angular	753
+icon	angular-component	749
+icon	angular-directive	754
+icon	angular-guard	745
+icon	angular-interceptor	660
+icon	angular-pipe	685
+icon	angular-resolver	745
+icon	angular-service	697
+icon	antlr	900
+icon	apiblueprint	666
+icon	apollo	1083
+icon	applescript	590
+icon	apps-script	822
+icon	appveyor	912
+icon	appwrite	508
+icon	architecture	657
+icon	arduino	580
+icon	asciidoc	514
+icon	assembly	310
+icon	astro	659
+icon	astro-config	483
+icon	astyle	670
+icon	audio	679
+icon	aurelia	2361
+icon	authors	530
+icon	auto	986
+icon	autohotkey	538
+icon	autoit	760
+icon	azure	718
+icon	azure-pipelines	815
+icon	babel	846
+icon	ballerina	304
+icon	bashly	493
+icon	bashly-settings	474
+icon	bashly-strings	603
+icon	bazel	391
+icon	bbx	516
+icon	beancount	566
+icon	bench-js	696
+icon	bench-jsx	686
+icon	bench-ts	736
+icon	bibliography	601
+icon	bibtex-style	547
+icon	bicep	501
+icon	biome	623
+icon	bitbucket	883
+icon	bithound	806
+icon	blender	718
+icon	blink	1116
+icon	blitz	500
+icon	bower	1666
+icon	brainfuck	929
+icon	browserlist	851
+icon	bruno	659
+icon	buck	709
+icon	bucklescript	274
+icon	buildkite	300
+icon	bun	805
+icon	c	426
+icon	c3	816
+icon	cabal	852
+icon	caddy	622
+icon	cadence	426
+icon	cairo	788
+icon	cake	545
+icon	capacitor	592
+icon	capnp	627
+icon	cbx	832
+icon	cds	735
+icon	certificate	408
+icon	changelog	779
+icon	chess	373
+icon	chromatic	921
+icon	chrome	1086
+icon	circleci	649
+icon	citation	428
+icon	clangd	465
+icon	claude	1230
+icon	cline	530
+icon	clojure	1392
+icon	cloudfoundry	1057
+icon	cmake	634
+icon	coala	941
+icon	cobol	939
+icon	coconut	742
+icon	code-climate	455
+icon	codecov	722
+icon	codeowners	553
+icon	coderabbit-ai	863
+icon	coffee	234
+icon	coldfusion	358
+icon	coloredpetrinets	381
+icon	command	522
+icon	commitizen	554
+icon	commitlint	596
+icon	concourse	1050
+icon	conduct	455
+icon	console	254
+icon	container	657
+icon	contentlayer	1067
+icon	context	652
+icon	contributing	279
+icon	controller	615
+icon	copilot	798
+icon	cpp	480
+icon	craco	899
+icon	credits	88
+icon	crystal	607
+icon	csharp	480
+icon	css	517
+icon	css-map	455
+icon	cucumber	868
+icon	cuda	912
+icon	cue	1067
+icon	cursor	333
+icon	cypress	888
+icon	d	533
+icon	dart	855
+icon	dart_generated	854
+icon	database	337
+icon	deepsource	180
+icon	denizenscript	411
+icon	deno	818
+icon	dependabot	405
+icon	dependencies-update	742
+icon	dhall	687
+icon	diff	454
+icon	dinophp	889
+icon	disc	648
+icon	django	554
+icon	dll	537
+icon	docker	569
+icon	doctex-installer	460
+icon	document	283
+icon	dotjs	1026
+icon	drawio	261
+icon	drizzle	601
+icon	drone	866
+icon	dtx	682
+icon	duc	540
+icon	dune	391
+icon	edge	911
+icon	editorconfig	1353
+icon	ejs	817
+icon	elixir	530
+icon	elm	640
+icon	email	296
+icon	ember	575
+icon	epub	486
+icon	erlang	536
+icon	esbuild	640
+icon	eslint	626
+icon	excalidraw	678
+icon	exe	141
+icon	expo	630
+icon	fastlane	1353
+icon	favicon	383
+icon	figma	479
+icon	file	336
+icon	firebase	839
+icon	flash	513
+icon	flow	538
+icon	folder	183
+icon	folder-admin	702
+icon	folder-admin-open	819
+icon	folder-android	608
+icon	folder-android-open	742
+icon	folder-angular	424
+icon	folder-angular-open	525
+icon	folder-animation	936
+icon	folder-animation-open	1029
+icon	folder-ansible	767
+icon	folder-ansible-open	851
+icon	folder-api	277
+icon	folder-api-open	436
+icon	folder-apollo	815
+icon	folder-apollo-open	976
+icon	folder-app	239
+icon	folder-app-open	392
+icon	folder-appwrite	596
+icon	folder-appwrite-open	717
+icon	folder-archive	336
+icon	folder-archive-open	444
+icon	folder-assembly	435
+icon	folder-assembly-open	581
+icon	folder-astro	613
+icon	folder-astro-open	768
+icon	folder-atom	944
+icon	folder-atom-open	1107
+icon	folder-attachment	422
+icon	folder-attachment-open	552
+icon	folder-audio	337
+icon	folder-audio-open	455
+icon	folder-aurelia	1124
+icon	folder-aurelia-open	1239
+icon	folder-aws	421
+icon	folder-aws-open	541
+icon	folder-azure-pipelines	497
+icon	folder-azure-pipelines-open	577
+icon	folder-backup	933
+icon	folder-backup-open	1087
+icon	folder-base	249
+icon	folder-base-open	408
+icon	folder-batch	260
+icon	folder-batch-open	409
+icon	folder-benchmark	828
+icon	folder-benchmark-open	972
+icon	folder-bibliography	634
+icon	folder-bibliography-open	752
+icon	folder-bicep	551
+icon	folder-bicep-open	666
+icon	folder-blender	729
+icon	folder-blender-open	814
+icon	folder-bloc	409
+icon	folder-bloc-open	513
+icon	folder-bluetooth	579
+icon	folder-bluetooth-open	740
+icon	folder-bower	1214
+icon	folder-bower-open	1342
+icon	folder-bruno	477
+icon	folder-bruno-open	587
+icon	folder-buildkite	445
+icon	folder-buildkite-open	593
+icon	folder-cart	424
+icon	folder-cart-open	574
+icon	folder-changesets	697
+icon	folder-changesets-open	792
+icon	folder-ci	718
+icon	folder-ci-open	848
+icon	folder-circleci	767
+icon	folder-circleci-open	848
+icon	folder-class	306
+icon	folder-class-open	471
+icon	folder-claude	943
+icon	folder-claude-open	1103
+icon	folder-client	303
+icon	folder-client-open	462
+icon	folder-cline	535
+icon	folder-cline-open	641
+icon	folder-cloud-functions	458
+icon	folder-cloud-functions-open	640
+icon	folder-cloudflare	461
+icon	folder-cloudflare-open	598
+icon	folder-cluster	473
+icon	folder-cluster-open	642
+icon	folder-cobol	924
+icon	folder-cobol-open	1066
+icon	folder-command	529
+icon	folder-command-open	662
+icon	folder-components	357
+icon	folder-components-open	490
+icon	folder-config	685
+icon	folder-config-open	766
+icon	folder-connection	797
+icon	folder-connection-open	885
+icon	folder-console	655
+icon	folder-console-open	763
+icon	folder-constant	217
+icon	folder-constant-open	374
+icon	folder-container	801
+icon	folder-container-open	967
+icon	folder-content	294
+icon	folder-content-open	449
+icon	folder-context	289
+icon	folder-context-open	450
+icon	folder-contract	767
+icon	folder-contract-open	946
+icon	folder-controller	622
+icon	folder-controller-open	705
+icon	folder-core	386
+icon	folder-core-open	553
+icon	folder-coverage	626
+icon	folder-coverage-open	729
+icon	folder-css	460
+icon	folder-css-open	627
+icon	folder-cue	997
+icon	folder-cue-open	1176
+icon	folder-cursor	475
+icon	folder-cursor-open	592
+icon	folder-custom	370
+icon	folder-custom-open	516
+icon	folder-cypress	947
+icon	folder-cypress-open	1053
+icon	folder-dal	840
+icon	folder-dal-open	964
+icon	folder-dart	467
+icon	folder-dart-open	584
+icon	folder-database	669
+icon	folder-database-open	775
+icon	folder-debug	503
+icon	folder-debug-open	637
+icon	folder-decorators	897
+icon	folder-decorators-open	1000
+icon	folder-delta	522
+icon	folder-delta-open	702
+icon	folder-deprecated	340
+icon	folder-deprecated-open	440
+icon	folder-desktop	344
+icon	folder-desktop-open	495
+icon	folder-development	886
+icon	folder-development-open	1019
+icon	folder-directive	525
+icon	folder-directive-open	679
+icon	folder-dist	307
+icon	folder-dist-open	429
+icon	folder-docker	601
+icon	folder-docker-open	709
+icon	folder-docs	346
+icon	folder-docs-open	491
+icon	folder-download	378
+icon	folder-download-open	543
+icon	folder-drizzle	761
+icon	folder-drizzle-open	872
+icon	folder-dump	370
+icon	folder-dump-open	481
+icon	folder-eas	559
+icon	folder-eas-open	690
+icon	folder-element	851
+icon	folder-element-open	1001
+icon	folder-enum	314
+icon	folder-enum-open	478
+icon	folder-environment	418
+icon	folder-environment-open	567
+icon	folder-error	473
+icon	folder-error-open	604
+icon	folder-eslint	662
+icon	folder-eslint-open	796
+icon	folder-event	413
+icon	folder-event-open	529
+icon	folder-examples	539
+icon	folder-examples-open	661
+icon	folder-expo	601
+icon	folder-expo-open	757
+icon	folder-export	464
+icon	folder-export-open	591
+icon	folder-fastlane	1098
+icon	folder-fastlane-open	1206
+icon	folder-favicon	441
+icon	folder-favicon-open	544
+icon	folder-features	759
+icon	folder-features-open	848
+icon	folder-filter	333
+icon	folder-filter-open	489
+icon	folder-firebase	774
+icon	folder-firebase-open	899
+icon	folder-firestore	486
+icon	folder-firestore-open	604
+icon	folder-flow	642
+icon	folder-flow-open	813
+icon	folder-flutter	407
+icon	folder-flutter-open	517
+icon	folder-font	498
+icon	folder-font-open	630
+icon	folder-forgejo	644
+icon	folder-forgejo-open	789
+icon	folder-form	439
+icon	folder-form-open	556
+icon	folder-functions	753
+icon	folder-functions-open	880
+icon	folder-gamemaker	421
+icon	folder-gamemaker-open	555
+icon	folder-gemini-ai	504
+icon	folder-gemini-ai-open	663
+icon	folder-generator	695
+icon	folder-generator-open	829
+icon	folder-gh-workflows	330
+icon	folder-gh-workflows-open	509
+icon	folder-git	577
+icon	folder-git-open	686
+icon	folder-gitea	494
+icon	folder-gitea-open	583
+icon	folder-gitea-workflows	335
+icon	folder-gitea-workflows-open	518
+icon	folder-github	810
+icon	folder-github-open	924
+icon	folder-gitlab	737
+icon	folder-gitlab-open	822
+icon	folder-global	821
+icon	folder-global-open	949
+icon	folder-go	703
+icon	folder-go-open	838
+icon	folder-godot	794
+icon	folder-godot-open	920
+icon	folder-gradle	730
+icon	folder-gradle-open	785
+icon	folder-graphql	929
+icon	folder-graphql-open	1084
+icon	folder-guard	487
+icon	folder-guard-open	574
+icon	folder-gulp	389
+icon	folder-gulp-open	526
+icon	folder-helm	890
+icon	folder-helm-open	1008
+icon	folder-helper	543
+icon	folder-helper-open	677
+icon	folder-home	389
+icon	folder-home-open	488
+icon	folder-hook	507
+icon	folder-hook-open	694
+icon	folder-husky	693
+icon	folder-husky-open	816
+icon	folder-i18n	776
+icon	folder-i18n-open	932
+icon	folder-images	430
+icon	folder-images-open	603
+icon	folder-import	508
+icon	folder-import-open	645
+icon	folder-include	513
+icon	folder-include-open	644
+icon	folder-input	433
+icon	folder-input-open	600
+icon	folder-instructions	326
+icon	folder-instructions-open	441
+icon	folder-intellij	816
+icon	folder-intellij-open	934
+icon	folder-interceptor	392
+icon	folder-interceptor-open	520
+icon	folder-interface	320
+icon	folder-interface-open	484
+icon	folder-ios	384
+icon	folder-ios-open	531
+icon	folder-java	327
+icon	folder-java-open	479
+icon	folder-javascript	490
+icon	folder-javascript-open	652
+icon	folder-jinja	496
+icon	folder-jinja-open	598
+icon	folder-job	499
+icon	folder-job-open	591
+icon	folder-json	506
+icon	folder-json-open	668
+icon	folder-jupyter	634
+icon	folder-jupyter-open	743
+icon	folder-keys	445
+icon	folder-keys-open	603
+icon	folder-kotlin	278
+icon	folder-kotlin-open	425
+icon	folder-kubernetes	965
+icon	folder-kubernetes-open	1105
+icon	folder-kusto	517
+icon	folder-kusto-open	648
+icon	folder-layout	239
+icon	folder-layout-open	382
+icon	folder-lefthook	793
+icon	folder-lefthook-open	906
+icon	folder-less	410
+icon	folder-less-open	591
+icon	folder-lib	560
+icon	folder-lib-open	705
+icon	folder-license	739
+icon	folder-license-open	815
+icon	folder-link	719
+icon	folder-link-open	879
+icon	folder-linux	625
+icon	folder-linux-open	744
+icon	folder-liquibase	840
+icon	folder-liquibase-open	937
+icon	folder-log	279
+icon	folder-log-open	415
+icon	folder-lottie	543
+icon	folder-lottie-open	637
+icon	folder-lua	708
+icon	folder-lua-open	825
+icon	folder-luau	564
+icon	folder-luau-open	657
+icon	folder-macos	607
+icon	folder-macos-open	695
+icon	folder-mail	440
+icon	folder-mail-open	541
+icon	folder-mappings	296
+icon	folder-mappings-open	465
+icon	folder-markdown	381
+icon	folder-markdown-open	516
+icon	folder-mercurial	751
+icon	folder-mercurial-open	845
+icon	folder-messages	347
+icon	folder-messages-open	422
+icon	folder-meta	324
+icon	folder-meta-open	451
+icon	folder-metro	826
+icon	folder-metro-open	968
+icon	folder-middleware	485
+icon	folder-middleware-open	611
+icon	folder-migrations	775
+icon	folder-migrations-open	896
+icon	folder-mjml	479
+icon	folder-mjml-open	641
+icon	folder-mobile	340
+icon	folder-mobile-open	471
+icon	folder-mock	454
+icon	folder-mock-open	567
+icon	folder-mojo	637
+icon	folder-mojo-open	768
+icon	folder-molecule	898
+icon	folder-molecule-open	1038
+icon	folder-moon	719
+icon	folder-moon-open	789
+icon	folder-netlify	517
+icon	folder-netlify-open	690
+icon	folder-next	640
+icon	folder-next-open	748
+icon	folder-nginx	487
+icon	folder-nginx-open	610
+icon	folder-node	352
+icon	folder-node-open	470
+icon	folder-nuxt	649
+icon	folder-nuxt-open	809
+icon	folder-obsidian	746
+icon	folder-obsidian-open	890
+icon	folder-open	350
+icon	folder-opencode	227
+icon	folder-opencode-open	332
+icon	folder-organism	428
+icon	folder-organism-open	577
+icon	folder-other	642
+icon	folder-other-open	774
+icon	folder-packages	455
+icon	folder-packages-open	588
+icon	folder-pdf	589
+icon	folder-pdf-open	715
+icon	folder-pdm	697
+icon	folder-pdm-open	847
+icon	folder-php	397
+icon	folder-php-open	547
+icon	folder-phpmailer	513
+icon	folder-phpmailer-open	627
+icon	folder-pipe	290
+icon	folder-pipe-open	453
+icon	folder-plastic	765
+icon	folder-plastic-open	885
+icon	folder-plugin	472
+icon	folder-plugin-open	592
+icon	folder-policy	689
+icon	folder-policy-open	854
+icon	folder-postman	622
+icon	folder-postman-open	726
+icon	folder-powershell	608
+icon	folder-powershell-open	715
+icon	folder-prisma	765
+icon	folder-prisma-open	892
+icon	folder-private	705
+icon	folder-private-open	820
+icon	folder-project	720
+icon	folder-project-open	840
+icon	folder-prompts	785
+icon	folder-prompts-open	910
+icon	folder-proto	403
+icon	folder-proto-open	534
+icon	folder-public	966
+icon	folder-public-open	1112
+icon	folder-python	689
+icon	folder-python-open	817
+icon	folder-pytorch	685
+icon	folder-pytorch-open	832
+icon	folder-quasar	1004
+icon	folder-quasar-open	1133
+icon	folder-queue	310
+icon	folder-queue-open	454
+icon	folder-r	909
+icon	folder-r-open	1001
+icon	folder-redis	733
+icon	folder-redis-open	848
+icon	folder-repository	438
+icon	folder-repository-open	569
+icon	folder-resolver	522
+icon	folder-resolver-open	650
+icon	folder-resource	322
+icon	folder-resource-open	446
+icon	folder-review	792
+icon	folder-review-open	896
+icon	folder-robot	402
+icon	folder-robot-open	538
+icon	folder-routes	548
+icon	folder-routes-open	686
+icon	folder-rules	517
+icon	folder-rules-open	652
+icon	folder-rust	359
+icon	folder-rust-open	500
+icon	folder-salt	292
+icon	folder-salt-open	393
+icon	folder-sandbox	572
+icon	folder-sandbox-open	706
+icon	folder-sass	864
+icon	folder-sass-open	977
+icon	folder-scala	511
+icon	folder-scala-open	683
+icon	folder-scons	298
+icon	folder-scons-open	474
+icon	folder-scrap	270
+icon	folder-scrap-open	379
+icon	folder-scripts	439
+icon	folder-scripts-open	568
+icon	folder-secure	438
+icon	folder-secure-open	538
+icon	folder-seeders	661
+icon	folder-seeders-open	731
+icon	folder-server	303
+icon	folder-server-open	439
+icon	folder-serverless	445
+icon	folder-serverless-open	571
+icon	folder-shader	648
+icon	folder-shader-open	795
+icon	folder-shared	448
+icon	folder-shared-open	573
+icon	folder-simulations	851
+icon	folder-simulations-open	952
+icon	folder-skills	355
+icon	folder-skills-open	437
+icon	folder-snapcraft	636
+icon	folder-snapcraft-open	788
+icon	folder-snippet	701
+icon	folder-snippet-open	801
+icon	folder-src	888
+icon	folder-src-open	1018
+icon	folder-src-tauri	931
+icon	folder-src-tauri-open	1012
+icon	folder-stack	346
+icon	folder-stack-open	480
+icon	folder-stencil	329
+icon	folder-stencil-open	463
+icon	folder-store	292
+icon	folder-store-open	430
+icon	folder-storybook	631
+icon	folder-storybook-open	785
+icon	folder-stylus	744
+icon	folder-stylus-open	888
+icon	folder-sublime	483
+icon	folder-sublime-open	559
+icon	folder-supabase	434
+icon	folder-supabase-open	527
+icon	folder-svelte	844
+icon	folder-svelte-open	952
+icon	folder-svg	828
+icon	folder-svg-open	931
+icon	folder-swift	726
+icon	folder-swift-open	846
+icon	folder-syntax	717
+icon	folder-syntax-open	827
+icon	folder-target	1137
+icon	folder-target-open	1304
+icon	folder-taskfile	353
+icon	folder-taskfile-open	470
+icon	folder-tasks	475
+icon	folder-tasks-open	643
+icon	folder-television	320
+icon	folder-television-open	481
+icon	folder-temp	944
+icon	folder-temp-open	1072
+icon	folder-template	244
+icon	folder-template-open	379
+icon	folder-terraform	612
+icon	folder-terraform-open	723
+icon	folder-test	379
+icon	folder-test-open	546
+icon	folder-theme	740
+icon	folder-theme-open	852
+icon	folder-toc	483
+icon	folder-toc-open	633
+icon	folder-tools	593
+icon	folder-tools-open	724
+icon	folder-trash	290
+icon	folder-trash-open	418
+icon	folder-trigger	426
+icon	folder-trigger-open	574
+icon	folder-turborepo	987
+icon	folder-turborepo-open	1118
+icon	folder-typescript	441
+icon	folder-typescript-open	613
+icon	folder-ui	225
+icon	folder-ui-open	356
+icon	folder-unity	769
+icon	folder-unity-open	883
+icon	folder-update	926
+icon	folder-update-open	1085
+icon	folder-upload	351
+icon	folder-upload-open	513
+icon	folder-utils	335
+icon	folder-utils-open	447
+icon	folder-vercel	389
+icon	folder-vercel-open	531
+icon	folder-verdaccio	586
+icon	folder-verdaccio-open	705
+icon	folder-video	318
+icon	folder-video-open	413
+icon	folder-views	578
+icon	folder-views-open	691
+icon	folder-vm	279
+icon	folder-vm-open	411
+icon	folder-vscode	590
+icon	folder-vscode-open	685
+icon	folder-vue	592
+icon	folder-vue-open	726
+icon	folder-vuepress	520
+icon	folder-vuepress-open	628
+icon	folder-wakatime	597
+icon	folder-wakatime-open	702
+icon	folder-webpack	799
+icon	folder-webpack-open	902
+icon	folder-windows	257
+icon	folder-windows-open	372
+icon	folder-wordpress	1097
+icon	folder-wordpress-open	1233
+icon	folder-yarn	616
+icon	folder-yarn-open	780
+icon	folder-zeabur	270
+icon	folder-zeabur-open	397
+icon	folder-zed	469
+icon	folder-zed-open	609
+icon	font	432
+icon	forth	232
+icon	fortran	230
+icon	foxpro	1523
+icon	freemarker	293
+icon	fsharp	517
+icon	fusebox	1860
+icon	gamemaker	392
+icon	garden	285
+icon	gatsby	1395
+icon	gcp	875
+icon	gemfile	684
+icon	gemini	1088
+icon	gemini-ai	507
+icon	git	680
+icon	github-sponsors	584
+icon	gitlab	953
+icon	gitpod	634
+icon	gleam	667
+icon	gnuplot	378
+icon	go	641
+icon	go-mod	694
+icon	godot	761
+icon	godot-assets	760
+icon	google	975
+icon	gradle	445
+icon	grafana-alloy	957
+icon	grain	753
+icon	graphcool	995
+icon	graphql	1011
+icon	gridsome	720
+icon	groovy	920
+icon	grunt	2284
+icon	gulp	381
+icon	h	210
+icon	hack	385
+icon	hadolint	1086
+icon	haml	797
+icon	handlebars	422
+icon	happo	528
+icon	hardhat	444
+icon	harmonix	343
+icon	haskell	441
+icon	haxe	1175
+icon	hcl	478
+icon	helm	935
+icon	heroku	397
+icon	hex	344
+icon	hip	273
+icon	histoire	382
+icon	hjson	709
+icon	horusec	1049
+icon	hosts	207
+icon	hpp	243
+icon	html	602
+icon	http	1127
+icon	huff	484
+icon	hurl	248
+icon	husky	826
+icon	i18n	630
+icon	idris	885
+icon	ifanr-cloud	647
+icon	image	546
+icon	imba	633
+icon	installation	150
+icon	instructions	296
+icon	ionic	869
+icon	istanbul	555
+icon	jar	301
+icon	java	236
+icon	javaclass	238
+icon	javascript	222
+icon	javascript-map	266
+icon	jenkins	2136
+icon	jest	815
+icon	jinja	418
+icon	jsconfig	370
+icon	json	479
+icon	json_schema	649
+icon	jsr	168
+icon	julia	773
+icon	jupyter	814
+icon	just	702
+icon	karma	624
+icon	kcl	830
+icon	key	425
+icon	keystatic	913
+icon	kivy	587
+icon	kl	697
+icon	knip	720
+icon	kotlin	920
+icon	kubernetes	1043
+icon	kusto	452
+icon	label	477
+icon	laravel	832
+icon	latexmk	557
+icon	lbx	894
+icon	lean	581
+icon	lefthook	789
+icon	lerna	673
+icon	less	423
+icon	liara	1432
+icon	lib	313
+icon	license	721
+icon	lighthouse	539
+icon	lilypond	447
+icon	lintstaged	764
+icon	liquid	477
+icon	lisp	835
+icon	livescript	297
+icon	lock	392
+icon	log	273
+icon	lolcode	697
+icon	lottie	377
+icon	lua	710
+icon	luau	641
+icon	lynx	730
+icon	lyric	329
+icon	macaulay2	227
+icon	makefile	441
+icon	markdoc	225
+icon	markdoc-config	307
+icon	markdown	308
+icon	markdownlint	399
+icon	markojs	926
+icon	mathematica	1328
+icon	maven	662
+icon	mdsvex	297
+icon	mdx	298
+icon	mercurial	676
+icon	merlin	802
+icon	mermaid	464
+icon	meson	725
+icon	metro	821
+icon	minecraft	101
+icon	minecraft-fabric	421
+icon	mint	659
+icon	mist	478
+icon	mjml	707
+icon	mocha	647
+icon	modernizr	224
+icon	mojo	684
+icon	moon	731
+icon	moonscript	952
+icon	mrpack	1310
+icon	mxml	495
+icon	nano-staged	699
+icon	ndst	888
+icon	nest	727
+icon	netlify	408
+icon	next	808
+icon	nextflow	683
+icon	nginx	467
+icon	nim	413
+icon	nix	1052
+icon	nodejs	642
+icon	nodemon	551
+icon	npm	70
+icon	nuget	642
+icon	nunjucks	278
+icon	nuxt	611
+icon	nx	628
+icon	objective-c	401
+icon	objective-cpp	456
+icon	ocaml	584
+icon	odin	967
+icon	onnx	774
+icon	opa	800
+icon	opam	476
+icon	openapi	1294
+icon	opencode	123
+icon	opentofu	738
+icon	otne	858
+icon	oxc	476
+icon	packship	1115
+icon	palette	813
+icon	panda	563
+icon	parcel	817
+icon	pascal	595
+icon	pawn	317
+icon	payload	568
+icon	pdf	713
+icon	pdm	452
+icon	peg	458
+icon	percy	811
+icon	perl	996
+icon	php	876
+icon	php-cs-fixer	654
+icon	phpstan	1297
+icon	phpunit	659
+icon	pinejs	670
+icon	pipeline	854
+icon	pkl	1313
+icon	plastic	731
+icon	playwright	900
+icon	plop	433
+icon	pm2-ecosystem	1928
+icon	pnpm	122
+icon	poetry	713
+icon	postcss	1274
+icon	posthtml	948
+icon	powerpoint	479
+icon	powershell	618
+icon	pre-commit	634
+icon	prettier	256
+icon	prisma	684
+icon	processing	456
+icon	prolog	968
+icon	prompt	684
+icon	proto	663
+icon	protractor	1003
+icon	pug	1446
+icon	puppet	290
+icon	puppeteer	623
+icon	purescript	438
+icon	python	725
+icon	python-misc	505
+icon	pytorch	756
+icon	qsharp	850
+icon	quarto	524
+icon	quasar	963
+icon	quokka	59
+icon	r	781
+icon	racket	922
+icon	raml	279
+icon	razor	948
+icon	rbxmk	803
+icon	rc	449
+icon	react	1159
+icon	react_ts	1240
+icon	readme	581
+icon	reason	232
+icon	red	853
+icon	regedit	496
+icon	remark	611
+icon	remix	381
+icon	renovate	544
+icon	replit	133
+icon	rescript	471
+icon	rescript-interface	564
+icon	restql	1567
+icon	riot	424
+icon	roadmap	214
+icon	roblox	725
+icon	robot	377
+icon	robots	533
+icon	rocket	684
+icon	rolldown	507
+icon	rollup	659
+icon	rome	753
+icon	routing	319
+icon	rspec	1323
+icon	rstack	830
+icon	rubocop	478
+icon	ruby	872
+icon	ruff	139
+icon	rust	763
+icon	safetensors	1060
+icon	salt	170
+icon	san	884
+icon	sas	766
+icon	sass	841
+icon	sbt	538
+icon	scala	848
+icon	scheme	573
+icon	scons	215
+icon	screwdriver	792
+icon	search	647
+icon	semantic-release	949
+icon	semgrep	572
+icon	sentry	939
+icon	sequelize	1538
+icon	serverless	320
+icon	settings	970
+icon	shader	599
+icon	shellcheck	1304
+icon	simulink	322
+icon	siyuan	340
+icon	sketch	798
+icon	skill	290
+icon	slim	554
+icon	slint	343
+icon	slug	847
+icon	smarty	607
+icon	sml	277
+icon	snakemake	680
+icon	snapcraft	523
+icon	snowpack	508
+icon	snyk	1099
+icon	solidity	534
+icon	sonarcloud	820
+icon	spwn	748
+icon	stackblitz	238
+icon	stan	822
+icon	steadybit	912
+icon	stencil	220
+icon	stitches	1482
+icon	storybook	708
+icon	stryker	846
+icon	sty	659
+icon	stylable	915
+icon	stylelint	946
+icon	stylus	621
+icon	sublime	552
+icon	subtitles	188
+icon	supabase	370
+icon	svelte	867
+icon	svelte_js	873
+icon	svelte_ts	914
+icon	svg	621
+icon	svgo	929
+icon	svgr	1048
+icon	swagger	949
+icon	sway	513
+icon	swc	671
+icon	swift	688
+icon	syncpack	924
+icon	table	534
+icon	tailwindcss	393
+icon	tape	356
+icon	taskfile	275
+icon	tauri	954
+icon	taze	688
+icon	tcl	575
+icon	teal	531
+icon	templ	541
+icon	template	478
+icon	terraform	378
+icon	test-js	675
+icon	test-jsx	694
+icon	test-ts	723
+icon	tex	684
+icon	textlint	146
+icon	tilt	248
+icon	tldraw	370
+icon	tobi	124
+icon	tobimake	274
+icon	toc	275
+icon	todo	744
+icon	toml	131
+icon	toon	156
+icon	travis	2835
+icon	tree	103
+icon	trigger	438
+icon	tsconfig	373
+icon	tsdoc	444
+icon	tsdown	833
+icon	tsil	126
+icon	tune	172
+icon	turborepo	1451
+icon	twig	774
+icon	twine	446
+icon	typedoc	695
+icon	typescript	229
+icon	typescript-def	223
+icon	typst	261
+icon	uiua	1159
+icon	umi	993
+icon	uml	1012
+icon	unity	462
+icon	unlicense	833
+icon	unocss	572
+icon	url	602
+icon	uv	127
+icon	vagrant	989
+icon	vala	679
+icon	vanilla-extract	819
+icon	varnish	618
+icon	vedic	916
+icon	velite	570
+icon	velocity	812
+icon	vercel	224
+icon	verdaccio	451
+icon	verified	569
+icon	verilog	391
+icon	verse	372
+icon	vfl	863
+icon	video	301
+icon	vim	173
+icon	virtual	106
+icon	visualstudio	605
+icon	vite	402
+icon	vitest	530
+icon	vlang	774
+icon	vscode	666
+icon	vue	760
+icon	vue-config	594
+icon	wakatime	793
+icon	wallaby	80
+icon	wally	1321
+icon	warp	403
+icon	watchman	1303
+icon	webassembly	248
+icon	webhint	587
+icon	webpack	1122
+icon	wepy	751
+icon	werf	1144
+icon	windicss	593
+icon	wolframlanguage	1512
+icon	word	543
+icon	wrangler	344
+icon	wxt	560
+icon	xaml	523
+icon	xmake	1153
+icon	xml	532
+icon	yaml	285
+icon	yang	862
+icon	yarn	556
+icon	zeabur	211
+icon	zig	387
+icon	zip	218
+icon	zizmor	1447
 name	adonis	.adonisrc.json	ace
 name	agent	agents.md
 name	amplify	amplify.yml

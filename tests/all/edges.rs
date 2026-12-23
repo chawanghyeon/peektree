@@ -574,7 +574,7 @@ fn trouble_with_ty_is_told_where_you_clicked() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
     s.app.find_ty = |_, _| None;
-    for t in ["파일", "▸ src/app", "main.py"] {
+    for t in ["파일", "▸ 📁 src/app", "main.py"] {
         s.click(t);
     }
     s.jump("named(a)");
@@ -619,7 +619,7 @@ fn a_late_definition_does_not_pull_you_back() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src/app", "main.py"] {
+    for t in ["파일", "▸ 📁 src/app", "main.py"] {
         s.click(t);
     }
     let at = s.at("named(a)", false).unwrap();
@@ -636,10 +636,10 @@ fn the_marked_line_follows_edits() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src/app", "main.py"] {
+    for t in ["파일", "▸ 📁 src/app", "main.py"] {
         s.click(t);
     }
-    s.click("▾ src/app");
+    s.click("▾ 📂 src/app");
     s.jump("named(a)");
     s.sees("util.py  1번 줄");
     assert!(s.at("util.py", true).is_some(), "정의가 있는 파일의 폴더가 펼쳐진다");
@@ -756,9 +756,9 @@ fn folders_shared_by_only_some_files_split_there() {
     write(&r.root, "one/two/b/y.py", "y = 1\n");
     let mut s = Screen::open(&r.root);
     s.menu_of("미커밋", 2);
-    s.sees("▾ one/two");
-    s.sees("▾ a");
-    s.sees("▾ b");
+    s.sees("▾ 📂 one/two");
+    s.sees("▾ 📂 a");
+    s.sees("▾ 📂 b");
 }
 
 #[test]
@@ -996,7 +996,7 @@ fn finding_a_file_in_a_folded_folder_unfolds_it() {
     write(&r.root, "src/app/new.py", "n = 1\n");
     let mut s = Screen::open(&r.root);
     s.menu_of("미커밋", 1);
-    s.click("▾ src/app");
+    s.click("▾ 📂 src/app");
     assert!(s.at("new.py", true).is_none());
     s.key(KeyCode::Char('p'), CTRL);
     s.typed("new");

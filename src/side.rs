@@ -370,11 +370,15 @@ struct Folders<'a, T> {
     /// 펼쳐진 폴더인지와 누르면 할 일
     open: &'a dyn Fn(&str) -> (bool, Act),
     file: &'a dyn Fn(&T, Item) -> Item,
-    /// 그림으로 종류를 알린다. 아니면 파일은 색 네모, 폴더는 굵은 이름으로 알린다
+    /// 그림으로 종류를 알린다. 아니면 이모지로 알린다
     pictures: bool,
 }
 
 impl<T> Folders<'_, T> {
+    fn mark(&self, i: Item, icon: Icon) -> Item {
+        if self.pictures { i.icon(icon) } else { i.left(format!("{} ", icon.emoji()), Style::new()) }
+    }
+
     /// `list`는 폴더를 앞에 두고 정렬되어 있어야 한다. `at`은 이미 그린 경로의 길이다
     fn draw(&self, list: &[T], at: usize, depth: usize, out: &mut Vec<Item>) {
         let mut i = 0;
@@ -383,11 +387,7 @@ impl<T> Folders<'_, T> {
             let Some(n) = p[at..].find('/') else {
                 let base = Item { guides: depth, ..Item::default() };
                 let (gap, icon) = (" ".repeat(depth + 1), icons::file(p));
-                let base = if self.pictures {
-                    base.left(gap + "  ", Style::new()).icon(icon)
-                } else {
-                    base.left(gap, Style::new()).left("■ ", fg(icon.color()))
-                };
+                let base = self.mark(base.left(gap + "  ", Style::new()), icon);
                 out.push((self.file)(&list[i], base));
                 i += 1;
                 continue;
@@ -406,11 +406,7 @@ impl<T> Folders<'_, T> {
             let (open, act) = (self.open)(&p[..end]);
             let mut o = Item::new(act)
                 .left(format!("{}{}", " ".repeat(depth + 1), if open { "▾ " } else { "▸ " }), fg(theme::INK));
-            o = if self.pictures {
-                o.icon(icons::folder(&p[..end], open)).name(&p[at..end], fg(theme::INK))
-            } else {
-                o.name(&p[at..end], bold(theme::STRONG))
-            };
+            o = self.mark(o, icons::folder(&p[..end], open)).name(&p[at..end], fg(theme::INK));
             o.guides = depth;
             out.push(o);
             if open {

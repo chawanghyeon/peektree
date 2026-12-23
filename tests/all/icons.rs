@@ -1,4 +1,4 @@
-//! 트리의 폴더와 파일 앞에 놓이는 그림과, 그림을 못 그리는 터미널의 색 네모
+//! 트리의 폴더와 파일 앞에 놓이는 그림과, 그림을 못 그리는 터미널의 이모지
 
 use crate::common::{Repo, Screen, git, row, write};
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
@@ -10,22 +10,37 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-/// 그림을 못 그리면 파일 종류를 색 네모로, 폴더를 굵은 이름으로 알린다
+/// 그림을 못 그리면 폴더와 파일 앞에 종류에 맞는 이모지를 놓는다
 #[test]
-fn without_pictures_colors_tell_the_kinds_apart() {
+fn without_pictures_emoji_tell_the_kinds_apart() {
     let r = Repo::new();
+    for f in ["Makefile", "main.rs", "strange.zzz"] {
+        write(&r.root, f, "x\n");
+    }
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src/app"] {
+    for t in ["파일", "▸ 📁 src/app"] {
         s.click(t);
     }
-    assert!(row(&s, "README.md").contains(" ■ README.md"), "{}", s.text());
-    assert!(row(&s, "main.py").contains(" │■ main.py"), "{}", s.text());
-    let (md, py) = (s.color("■ README.md", true).0, s.color("■ main.py", true).0);
-    assert_eq!(md, Color::Rgb(0x42, 0xa5, 0xf5));
-    assert_ne!(md, py);
+    for (name, want) in [
+        ("docs", " ▸ 📁 docs"),
+        ("src/app", " ▾ 📂 src/app"),
+        ("main.py", " │  🐍 main.py"),
+        (".gitignore", "   🔧 .gitignore"),
+        ("Makefile", "   🔧 Makefile"),
+        ("README.md", "   📝 README.md"),
+        ("main.rs", "   🦀 main.rs"),
+        ("strange.zzz", "   📄 strange.zzz"),
+    ] {
+        assert!(row(&s, name).contains(want), "{name}\n{}", s.text());
+    }
+    s.misses("■");
     let docs = &s.buf[s.at("docs", true).unwrap()];
-    assert_eq!((docs.fg, docs.modifier), (theme::STRONG, Modifier::BOLD));
-    assert_eq!(s.color("main.py", true).0, theme::INK);
+    assert_eq!((docs.fg, docs.modifier), (theme::INK, Modifier::empty()));
+    // 고친 파일을 보여 주는 메뉴도 같다
+    for menu in ["diff", "미커밋"] {
+        s.menu(menu);
+        s.sees("🦀 main.rs");
+    }
 }
 
 const SIXEL: &[u8] = b"\x1b[6;20;10t\x1b[?62;4c";

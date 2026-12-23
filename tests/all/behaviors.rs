@@ -146,7 +146,7 @@ fn b07_21_files_open_first_and_unchanged_files_can_be_read() {
     s.click("  a  ");
     assert_eq!(s.app.tab, Tab::Files);
     assert_eq!(s.head(), "a", "{}", s.text());
-    s.click("▸ src/app");
+    s.click("▸ 📁 src/app");
     s.click("util.py");
     s.sees("def named(x):");
     s.misses("later.py");
@@ -197,7 +197,7 @@ fn b09_edits_appear_and_the_reading_place_stays() {
     write(&t, "src/long.py", &long(200));
     let mut s = Screen::sized(&t, 160, 40, true);
     s.menu("파일");
-    s.click("▸ src");
+    s.click("▸ 📁 src");
     s.click("long.py");
     s.wheel(false, 30, true);
     let top = s.lines()[1].clone();
@@ -227,7 +227,7 @@ fn b10_24_names_lead_to_definitions_and_uses_and_back() {
     commit(&r.root, "x");
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ src/app");
+    s.click("▸ 📁 src/app");
     s.click("user.py");
     s.wheel(false, 100, true);
     let before = s.lines()[3..].join("\n");
@@ -269,7 +269,7 @@ fn b11_13_packages_come_from_the_main_folder_and_missing_names_are_told() {
     let t = r.tree("a");
     let mut s = Screen::open(&t);
     s.menu("파일");
-    s.click("▸ src/app");
+    s.click("▸ 📁 src/app");
     s.click("ext.py");
     s.jump("tool()");
     s.sees("kit › __init__.py");
@@ -403,11 +403,11 @@ fn b19_changed_files_fold_by_folder() {
     let mut s = Screen::open(&r.root);
     s.menu_of("미커밋", 3);
     // 폴더 옆에 파일 수를 놓지 않는다
-    let y = s.at("▾ docs/guide/x", true).unwrap().1 as usize;
-    assert_eq!(s.list()[y - 1].trim(), "▾ docs/guide/x");
-    s.click("▾ docs/guide/x");
+    let y = s.at("▾ 📂 docs/guide/x", true).unwrap().1 as usize;
+    assert_eq!(s.list()[y - 1].trim(), "▾ 📂 docs/guide/x");
+    s.click("▾ 📂 docs/guide/x");
     s.misses("one.md");
-    s.click("▸ docs/guide/x");
+    s.click("▸ 📁 docs/guide/x");
     s.sees("one.md");
 }
 
@@ -419,7 +419,7 @@ fn b20_visiting_git_keeps_the_code_and_the_list() {
     }
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ many");
+    s.click("▸ 📁 many");
     s.wheel(true, 8, true);
     s.click("f40.py");
     s.wheel(false, 5, true);
@@ -487,7 +487,7 @@ fn back_returns_across_worktrees_menus_and_places() {
     keep(&s);
     s.menu("Git");
     s.click("  bb  ");
-    s.click("▸ many");
+    s.click("▸ 📁 many");
     s.click("f05.py");
     s.wheel(false, 9, true);
     keep(&s);
@@ -615,7 +615,7 @@ fn back_returns_the_list_across_worktrees() {
     }
     let mut s = Screen::open(&a);
     s.menu("파일");
-    s.click("▸ many");
+    s.click("▸ 📁 many");
     s.wheel(true, 8, true);
     s.click("f40.py");
     let files = s.text();
@@ -651,7 +651,7 @@ fn back_from_a_definition_returns_the_list() {
     write(&r.root, "aaa/deep/__init__.py", "");
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ zzz");
+    s.click("▸ 📁 zzz");
     s.wheel(true, 6, true);
     s.click("z30.py");
     let seen = s.text();
@@ -680,7 +680,7 @@ fn back_retraces_a_random_walk() {
         s.click(t);
     }
     s.menu("파일");
-    s.click("▸ src/app");
+    s.click("▸ 📁 src/app");
     s.menu_of("커밋", 1);
     s.click("큰 파일");
     let mut seed: u32 = std::env::var("PEEK_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7);
@@ -709,7 +709,7 @@ fn back_retraces_a_random_walk() {
             }
             // 접고 펼치는 것은 옮겨 간 것이 아니지만, 돌아오면 떠날 때 모양이어야 한다
             1 => {
-                let t = ["▾ src/app", "▸ src/app", "▾ stash", "▸ stash"][dice(4)];
+                let t = ["▾ 📂 src/app", "▸ 📁 src/app", "▾ stash", "▸ stash"][dice(4)];
                 if s.at(t, true).is_some() {
                     s.click(t);
                 }
@@ -802,18 +802,18 @@ fn folders_that_hold_only_one_folder_share_a_line() {
     commit(&r.root, "이어지는 폴더");
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ one/two");
-    s.sees("▸ a");
-    s.click("▸ b");
+    s.click("▸ 📁 one/two");
+    s.sees("▸ 📁 a");
+    s.click("▸ 📁 b");
     s.sees("y.py");
     // 찾아서 간 파일의 폴더도 펼쳐진다
-    s.click("▾ one/two");
+    s.click("▾ 📂 one/two");
     s.misses("y.py");
     s.key(KeyCode::Char('p'), KeyModifiers::CONTROL);
     s.typed("x.py");
     s.key(KeyCode::Enter, NONE);
-    s.sees("▾ one/two");
-    s.sees("▾ a");
+    s.sees("▾ 📂 one/two");
+    s.sees("▾ 📂 a");
     assert!(row(&s, "❯").contains("x.py"), "{}", s.text());
 }
 
@@ -825,13 +825,13 @@ fn folders_of_the_whole_diff_start_open() {
     write(&r.root, "a/two.py", "x = 1\n");
     let mut s = Screen::open(&r.root);
     s.menu("diff");
-    for t in ["▾ a", "▾ b", "one.py", "two.py"] {
+    for t in ["▾ 📂 a", "▾ 📂 b", "one.py", "two.py"] {
         assert!(s.at(t, true).is_some(), "{t}\n{}", s.text());
     }
-    s.click("▾ b");
-    assert!(s.at("one.py", true).is_none() && s.at("▸ b", true).is_some(), "{}", s.text());
+    s.click("▾ 📂 b");
+    assert!(s.at("one.py", true).is_none() && s.at("▸ 📁 b", true).is_some(), "{}", s.text());
     s.menu("파일");
-    assert!(s.at("▸ docs", true).is_some(), "전체 파일은 접혀서 시작한다\n{}", s.text());
+    assert!(s.at("▸ 📁 docs", true).is_some(), "전체 파일은 접혀서 시작한다\n{}", s.text());
     s.menu("diff");
     assert!(s.at("one.py", true).is_none(), "{}", s.text());
 }

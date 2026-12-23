@@ -144,16 +144,16 @@ fn arrows_fold_folders_and_commits() {
     assert!(s.picked().contains("README.md"));
     s.key(KeyCode::Esc, NONE);
     s.key(KeyCode::Down, NONE);
-    assert!(s.picked().contains("▸ docs"));
+    assert!(s.picked().contains("▸ 📁 docs"));
     s.key(KeyCode::Right, NONE);
-    s.sees("▾ docs");
+    s.sees("▾ 📂 docs");
     s.sees("a.md");
     s.key(KeyCode::Left, NONE);
     s.misses("a.md");
     s.menu_of("미커밋", 1);
     s.key(KeyCode::Down, NONE);
     s.key(KeyCode::Left, NONE);
-    s.sees("▸ src");
+    s.sees("▸ 📁 src");
     s.misses("two.py");
     s.key(KeyCode::Right, NONE);
     s.sees("two.py");
@@ -317,12 +317,12 @@ fn the_current_menu_again_folds_the_list() {
     write(&r.root, "a.py", "a = 1\n");
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ docs");
+    s.click("▸ 📁 docs");
     s.click("a.py");
     let (seen, w) = (s.text(), s.app.shape.width);
     s.menu("파일");
     assert_eq!(s.app.shape.width, 160 - 7 - 1);
-    s.misses("▾ docs");
+    s.misses("▾ 📂 docs");
     s.misses("⌕");
     s.sees("a = 1");
     assert_eq!(s.count("미커밋"), Some(2));
@@ -451,7 +451,7 @@ fn uses() -> (Repo, Screen) {
     }
     commit(&r.root, "쓰는 곳");
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src/app", "util.py"] {
+    for t in ["파일", "▸ 📁 src/app", "util.py"] {
         s.click(t);
     }
     s.jump("named(x)");
@@ -543,8 +543,8 @@ fn what_is_chosen_or_under_the_mouse_is_bright() {
     assert_eq!(s.color("Git", true).0, theme::SOFT);
     // 키보드로 고른 줄
     s.key(KeyCode::Down, NONE);
-    assert_eq!(s.color("▸ docs", true).1, theme::HOVER);
-    assert_eq!(s.color("▸ src", true).1, theme::SIDE);
+    assert_eq!(s.color("▸ 📁 docs", true).1, theme::HOVER);
+    assert_eq!(s.color("▸ 📁 src", true).1, theme::SIDE);
     // 커밋은 제목에 마우스가 있어도 아랫줄까지 함께 밝고, 다른 커밋은 그대로다
     s.key(KeyCode::Char('5'), NONE);
     let (x, y) = s.at("첫 작업", true).unwrap();

@@ -158,7 +158,7 @@ fn pictures_go_to_a_terminal_that_can_draw_them() {
         t.wait("README.md");
         // 두 칸의 크기에 맞춘다
         assert_eq!(t.out.contains("\x1bP0;1q\"1;1;24;30"), drawn, "{:?}", t.out);
-        assert_eq!(t.out.contains('■'), !drawn, "{:?}", t.out);
+        assert_eq!(t.out.contains('📝'), !drawn, "{:?}", t.out);
         t.send("q");
         t.wait("\x1b[?1049l");
         assert!(t.end().success());

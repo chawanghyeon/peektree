@@ -6,22 +6,11 @@
 import json
 import sys
 import zlib
-from collections import Counter
 from pathlib import Path
 
 from draw import draw
 
 SIZE = 40
-
-
-def main_color(px):
-    """어두운 바탕에서 보이는 색 가운데 가장 넓은 색"""
-    seen = Counter()
-    for r, g, b, a in zip(*[iter(px)] * 4):
-        if a == 255:
-            seen[(r, g, b)] += 1
-    bright = [c for c, _ in seen.most_common() if max(c) > 110]
-    return "%02x%02x%02x" % (bright or [(0x90, 0xA4, 0xAE)])[0]
 
 
 theme, chrome, here = Path(sys.argv[1]), sys.argv[2], Path(__file__).parent
@@ -34,7 +23,7 @@ svgs = [(theme / "dist" / d["iconDefinitions"][i]["iconPath"]).resolve().read_by
 images, lines = b"", []
 for i, px in zip(icons, draw(svgs, SIZE, chrome)):
     z = zlib.compress(px, 9)
-    lines.append(f"icon\t{i}\t{main_color(px)}\t{len(z)}")
+    lines.append(f"icon\t{i}\t{len(z)}")
     images += z
 for kind, m in maps.items():
     by = {}

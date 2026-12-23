@@ -2,7 +2,6 @@
 //! `icons/make.py`로 만들었다. 라이선스는 `icons/LICENSE`에 있다. 메뉴와 Git 목록의 선 그림은
 //! 직접 그린 것이고 `icons/lines.py`로 만들었다.
 
-use ratatui::style::Color;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -14,8 +13,8 @@ static LINES: &[u8] = include_bytes!("icons/lines.bin");
 pub struct Icon(u16);
 
 struct Image {
-    /// 그림을 못 그릴 때 쓰는 색
-    color: Color,
+    /// 그림을 못 그릴 때 쓰는 글자
+    emoji: &'static str,
     rgba: &'static [u8],
     /// 한 변의 픽셀 수
     size: usize,
@@ -41,11 +40,10 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
         let mut l = l.split('\t');
         let (kind, icon) = (l.next().unwrap(), l.next().unwrap());
         if kind == "icon" {
-            let color = Color::from_u32(u32::from_str_radix(l.next().unwrap(), 16).unwrap());
             let (rgba, more) = rest.split_at(l.next().unwrap().parse().unwrap());
             rest = more;
             t.icons.insert(icon, Icon(t.images.len() as u16));
-            t.images.push(Image { color, rgba, size: 40, cells: (2, 1) });
+            t.images.push(Image { emoji: emoji(icon), rgba, size: 40, cells: (2, 1) });
             continue;
         }
         let shut = t.icons[icon];
@@ -65,14 +63,15 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
         rest = more;
         t.lines.insert(name, Icon(t.images.len() as u16));
         let cells = if name.starts_with("menu-") { (4, 2) } else { (2, 1) };
-        t.images.push(Image { color: Color::Reset, rgba, size: 80, cells });
+        t.images.push(Image { emoji: "", rgba, size: 80, cells });
     }
     t
 });
 
 impl Icon {
-    pub fn color(self) -> Color {
-        THEME.images[self.0 as usize].color
+    /// 두 칸짜리 이모지
+    pub fn emoji(self) -> &'static str {
+        THEME.images[self.0 as usize].emoji
     }
 
     /// zlib으로 줄인 RGBA 픽셀
@@ -92,6 +91,42 @@ impl Icon {
 
     pub fn id(self) -> u16 {
         self.0
+    }
+}
+
+/// 그림 이름에 맞는 이모지. 어느 터미널에서나 두 칸이 되도록 뒤에 모양을 고르는 글자가 붙지 않는 것만 쓴다
+fn emoji(icon: &str) -> &'static str {
+    match icon {
+        "python" | "jupyter" => "🐍",
+        "rust" => "🦀",
+        "java" | "jar" | "javaclass" => "☕",
+        "ruby" | "gemfile" => "💎",
+        "php" => "🐘",
+        "docker" => "🐳",
+        "html" | "http" => "🌐",
+        "css" | "sass" | "less" | "stylus" | "postcss" | "tailwindcss" => "🎨",
+        "test-js" | "test-jsx" | "test-ts" | "jest" | "vitest" | "playwright" | "cypress" => "🧪",
+        "console" | "command" | "powershell" => "💻",
+        "database" | "prisma" => "💾",
+        "table" => "📊",
+        "image" | "svg" | "favicon" => "🌄",
+        "video" => "🎬",
+        "audio" => "🎵",
+        "font" => "🔤",
+        "zip" => "📦",
+        "pdf" => "📕",
+        "log" => "📋",
+        "key" | "certificate" => "🔑",
+        "lock" => "🔒",
+        "license" => "📜",
+        "markdown" | "mdx" | "readme" | "claude" | "gemini-ai" | "changelog" | "contributing" | "todo" | "document"
+        | "word" | "asciidoc" => "📝",
+        "git" | "makefile" | "cmake" | "just" | "toml" | "yaml" | "json" | "xml" | "settings" | "python-misc"
+        | "editorconfig" | "tsconfig" | "jsconfig" | "nodejs" | "npm" | "pnpm" | "yarn" | "uv" | "ruff" | "poetry"
+        | "eslint" | "prettier" | "pre-commit" | "tune" | "vite" | "webpack" | "go-mod" | "gradle" => "🔧",
+        _ if !icon.starts_with("folder") => "📄",
+        _ if icon.ends_with("-open") => "📂",
+        _ => "📁",
     }
 }
 
@@ -152,6 +187,14 @@ mod tests {
         assert_eq!(named(folder("a/src", true)), "folder-src-open");
         assert_eq!(named(folder("strange", false)), "folder");
         assert_eq!(named(folder("strange", true)), "folder-open");
+    }
+
+    #[test]
+    fn every_emoji_fills_two_cells() {
+        for (name, i) in &THEME.icons {
+            let e = i.emoji();
+            assert_eq!((crate::text::width(e), e.chars().count()), (2, 1), "{name}");
+        }
     }
 
     #[test]
