@@ -1074,3 +1074,22 @@ fn random_use_never_loses_letters() {
     }
     assert!(held > 0 && saves > 0, "막힌 적 {held}번, 저장 {saves}번");
 }
+
+/// diff에서 열어 고친 파일도 BOM을 지키고, 파일의 끝을 누르면 끝이 화면 아래에 맞는다
+#[test]
+fn a_file_opened_from_a_diff_keeps_its_mark() {
+    let r = Repo::new();
+    let old = format!("\u{feff}{}", long(200));
+    write(&r.root, "a.py", &old);
+    commit(&r.root, "BOM");
+    write(&r.root, "a.py", &old.replace("v200 = 200", "v200 = 2"));
+    let mut s = Screen::open(&r.root);
+    s.click("미커밋 1");
+    s.click("a.py");
+    s.left_click((158, s.at("v200 = 2", false).unwrap().1));
+    assert_eq!(s.caret.unwrap().1, 3 + s.app.shape.height - 2, "마지막 줄바꿈 뒤의 빈 줄이 맨 아래다");
+    s.typed("0");
+    save(&mut s);
+    s.sees("저장했습니다");
+    assert_eq!(read(&r, "a.py"), old.replace("v200 = 200", "v200 = 20"));
+}
