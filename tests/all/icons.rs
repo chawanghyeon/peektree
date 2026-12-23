@@ -75,7 +75,7 @@ fn a_picture_that_leaves_is_wiped() {
     let old = s.buf.clone();
     s.draw();
     assert_eq!(sent(&old, &s.buf), [], "그대로인 그림은 다시 보내지 않는다");
-    s.menu("Git");
+    s.menu("커밋");
     let sent = sent(&old, &s.buf);
     assert!(sent.contains(&(x, y)) && sent.contains(&(x + 1, y)), "{sent:?}");
     assert!(!s.buf.content.iter().any(|c| c.symbol().contains("\x1bP")));

@@ -151,25 +151,26 @@ impl Tree<'_> {
         let remote: Vec<&Ref> = app.refs.of(RefKind::Remote).collect();
         if self.node(0, "원격", "r", &wait(remote.len())) {
             self.branches(&remote);
-            self.empty(remote.is_empty(), "원격 브랜치가 없습니다");
+            if remote.is_empty() && app.refs_ready {
+                self.out.push(Item::note("   원격 브랜치가 없습니다"));
+            }
         }
-        if self.node(0, "stash", "s", &wait(app.refs.stash.len())) {
+        // 비어 있으면 줄을 두지 않는다
+        if !app.refs.stash.is_empty() && self.node(0, "stash", "s", &wait(app.refs.stash.len())) {
             for s in &app.refs.stash {
                 let i = Item::new(Act::Open(Id::Stash(s.hash.clone())))
                     .left(indent(1), Style::new())
                     .prose(s.subject.clone(), fg(theme::INK));
                 self.out.push(self.when(i, s.files, s.time));
             }
-            self.empty(app.refs.stash.is_empty(), "stash가 없습니다");
         }
         let tags: Vec<&Ref> = app.refs.of(RefKind::Tag).collect();
-        if self.node(0, "태그", "t", &wait(tags.len())) {
+        if !tags.is_empty() && self.node(0, "태그", "t", &wait(tags.len())) {
             for r in &tags {
                 self.branch(r, 1, &r.name);
             }
-            self.empty(tags.is_empty(), "태그가 없습니다");
         }
-        if self.node(0, "서브모듈", "m", &wait(app.refs.subs.len())) {
+        if !app.refs.subs.is_empty() && self.node(0, "서브모듈", "m", &wait(app.refs.subs.len())) {
             for s in &app.refs.subs {
                 let sub = if s.ready { short(&s.hash) } else { "아직 받지 않음" };
                 self.out.push(
@@ -179,7 +180,6 @@ impl Tree<'_> {
                         .left(format!("  {sub}"), fg(theme::SOFT)),
                 );
             }
-            self.empty(app.refs.subs.is_empty(), "서브모듈이 없습니다");
         }
         if self.node(0, "커밋 그래프", "g", "") {
             self.graph(&pairs);
@@ -203,12 +203,6 @@ impl Tree<'_> {
                 .left(format!(" {n}"), fg(theme::SOFT)),
         );
         open
-    }
-
-    fn empty(&mut self, none: bool, t: &str) {
-        if none && self.app.refs_ready {
-            self.out.push(Item::default().left(format!("    {t}"), fg(theme::SOFT)));
-        }
     }
 
     fn when(&self, i: Item, files: usize, t: i64) -> Item {

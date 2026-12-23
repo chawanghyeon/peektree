@@ -580,6 +580,21 @@ fn a_repo_without_a_base_branch_says_so() {
 }
 
 #[test]
+fn sections_with_nothing_in_them_are_hidden() {
+    let r = Repo::new();
+    let mut s = Screen::open(&r.root);
+    s.misses("태그");
+    git(&r.root, &["tag", "v1"]);
+    reread(&mut s);
+    s.click("▸ 태그");
+    s.sees("v1");
+    // 펼쳐 둔 채로 다 없어져도 숨긴다
+    git(&r.root, &["tag", "-d", "v1"]);
+    reread(&mut s);
+    s.misses("태그");
+}
+
+#[test]
 fn empty_sections_say_so_and_long_titles_wrap() {
     let r = Repo::new();
     git(&r.root, &["switch", "-qc", "work"]);
@@ -587,14 +602,10 @@ fn empty_sections_say_so_and_long_titles_wrap() {
     write(&r.root, "x.py", "x = 1\n");
     commit(&r.root, &format!("앞에 온 짧은 말 {word} 끝"));
     let mut s = Screen::open(&r.root);
-    for (t, want) in [
-        ("▸ 원격", "원격 브랜치가 없습니다"),
-        ("▸ stash", "stash가 없습니다"),
-        ("▸ 태그", "태그가 없습니다"),
-        ("▸ 서브모듈", "서브모듈이 없습니다"),
-    ] {
-        s.click(t);
-        s.sees(want);
+    s.click("▸ 원격");
+    s.sees("원격 브랜치가 없습니다");
+    for t in ["stash", "태그", "서브모듈"] {
+        s.misses(t);
     }
     s.key(KeyCode::Char('5'), NONE);
     // 제목은 잘리지 않고 여러 줄에 나온다
