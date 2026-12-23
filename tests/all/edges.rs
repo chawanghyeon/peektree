@@ -795,7 +795,7 @@ fn files_that_cannot_be_painted_say_why() {
     // 색인에서 빠졌어도 기준과 비교해 고친 파일로 센다
     s.click("back.py");
     let at = s.at("back.py", true).unwrap().1 as usize;
-    assert!(s.lines()[at].contains("+1 -1  M"), "{}", s.text());
+    assert!(s.lines()[at].contains("+1 -1"), "{}", s.text());
     s.menu("파일");
     for (f, want) in [("empty.py", "빈 파일입니다."), ("new.bin", "내용을 보여 주지 않습니다. 크기 10바이트")]
     {
@@ -950,10 +950,11 @@ fn a_repo_without_commits_can_be_read() {
     s.click("a.py");
     s.sees("b = 2");
     s.menu_of("미커밋", 2);
-    for (f, n) in [("a.py", "+2  A"), ("b.py", "+1  A")] {
+    for (f, n) in [("a.py", "+2"), ("b.py", "+1")] {
         let y = s.at(f, true).unwrap().1 as usize;
         assert!(s.lines()[y].contains(n), "{}", s.text());
     }
+    assert_eq!(s.color("b.py", true).0, theme::ADDED);
     s.key(KeyCode::Char('5'), NONE);
     s.sees("기준인 main, staging이 없습니다.");
     s.menu("Git");

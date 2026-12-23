@@ -431,8 +431,18 @@ fn base(p: &str) -> &str {
 fn changed_file(c: &Change, act: Act, mut i: Item) -> Item {
     i.act = Some(act);
     i = i.name(base(&c.path), kind_style(Some(c.kind)));
-    i.right = count(c);
-    i.right(format!("  {}", letter(c.kind)), kind_style(Some(c.kind)))
+    i.right = vec![];
+    i = mark(i, c.kind);
+    i.right.extend(count(c));
+    i
+}
+
+/// 고친 것과 더한 것은 이름의 색으로 알 수 있어, 나머지만 글자로 알린다
+fn mark(i: Item, k: Kind) -> Item {
+    match k {
+        Kind::Added | Kind::Modified => i,
+        Kind::Deleted | Kind::Renamed => i.right(format!(" {}", letter(k)), kind_style(Some(k))),
+    }
 }
 
 fn files(app: &App, pictures: bool) -> Vec<Item> {
@@ -453,7 +463,7 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
             i.act = Some(Act::File(p.to_string()));
             i = i.name(base(p), kind_style(k));
             match k {
-                Some(k) => i.right(letter(k), kind_style(Some(k))),
+                Some(k) => mark(i, k),
                 None => i,
             }
         },

@@ -63,15 +63,17 @@ fn b04_uncommitted_changes_show_their_kind_and_new_files() {
     git(&t, &["mv", "docs/a.md", "docs/c.md"]);
     let mut s = Screen::open(&t);
     s.menu_of("미커밋", 4);
-    for (name, count, k, color) in [
-        ("util.py", "+1 -1", "M", theme::MODIFIED),
-        ("fresh.py", "+2", "A", theme::ADDED),
-        ("README.md", "-1", "D", theme::DELETED),
-        ("c.md", "", "R", theme::MODIFIED),
+    for (name, want, color) in [
+        // 고친 것과 더한 것은 이름의 색이 알리므로 글자를 붙이지 않는다
+        ("util.py", "util.py +1 -1", theme::MODIFIED),
+        ("fresh.py", "fresh.py +2", theme::ADDED),
+        ("README.md", "README.md D -1", theme::DELETED),
+        ("c.md", "c.md R", theme::MODIFIED),
     ] {
         let l = row(&s, name);
         let l = l.split("왼쪽에서").next().unwrap().trim_end();
-        assert!(l.contains(count) && l.ends_with(k), "{l}");
+        let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(l.ends_with(want), "{l}");
         assert_eq!(s.color(name, true).0, color);
     }
     s.click("fresh.py");
@@ -167,8 +169,6 @@ fn a_dot_marks_worktrees_with_changes() {
     assert_eq!(rows(&s), ["shop •", "aa", "bb"], "{}", s.text());
 }
 
-/// 바뀐 줄에서는 달라진 글자에만 진한 바탕을 깐다
-#[test]
 /// 접힌 줄은 바로 아래 코드가 든 함수를 알려 준다
 #[test]
 fn a_fold_tells_the_function_below_it() {
@@ -194,6 +194,8 @@ fn a_fold_tells_the_function_below_it() {
     assert_eq!(folds, ["바뀌지 않은 8줄 · def open(self, a)", "바뀌지 않은 5줄 · def shut(self)"], "{}", s.text());
 }
 
+/// 바뀐 줄에서는 달라진 글자에만 진한 바탕을 깐다
+#[test]
 fn only_the_changed_letters_stand_out() {
     let r = Repo::new();
     write(&r.root, "a.py", "def when(a, b):\n    x = one(a) + two(b)\n    gone = 1\n");
