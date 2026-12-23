@@ -24,7 +24,22 @@ const HELP: &str = "peektree: 워크트리마다 달라진 코드를 터미널�
   -h, --help     이 도움말
   -V, --version  판 번호";
 
+/// 다 쓴 메모리를 운영체제에 바로 돌려준다. 기본 설정은 스레드마다 쥐고 있어 큰 저장소를 읽은 뒤에 줄지 않는다
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn give_back() {
+    unsafe extern "C" {
+        fn mallopt(what: i32, value: i32) -> i32;
+    }
+    // malloc.h의 M_ARENA_MAX, M_TRIM_THRESHOLD, M_MMAP_THRESHOLD
+    for (what, value) in [(-8, 1), (-1, 128 * 1024), (-3, 128 * 1024)] {
+        // SAFETY: 스레드를 만들기 전에 정해진 이름과 값만 넘긴다
+        unsafe { mallopt(what, value) };
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    give_back();
     let mut at = PathBuf::from(".");
     for a in std::env::args_os().skip(1) {
         match a.to_str() {
