@@ -19,7 +19,7 @@ fn save_screens() {
     };
     save(&s, "git");
     s.click("커밋 그래프");
-    s.wheel(true, 3, true);
+    s.wheel(false, 3, true);
     save(&s, "graph");
     s.wheel(true, 300, true);
     s.click("agent-");

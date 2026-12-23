@@ -183,9 +183,12 @@ impl Tree<'_> {
                 );
             }
         }
-        if self.node(0, "graph", "커밋 그래프", "g", "") {
-            self.graph(&pairs);
+        // 펼치지 않고 오른쪽에 연다
+        let mut graph = Item { band: true, ..Item::new(Act::Graph) }.left(self.gap(0) + "  ", Style::new());
+        if self.pictures {
+            graph = graph.icon(icons::line("graph"));
         }
+        self.out.push(graph.left("커밋 그래프", bold(theme::STRONG)));
         if self.node(0, "tree", "워크트리", "w", &number(app.trees.len())) {
             for &i in &app.order {
                 self.worktree(i);
@@ -290,85 +293,88 @@ impl Tree<'_> {
         }
         self.out.push(o);
     }
-
-    fn graph(&mut self, pairs: &HashSet<String>) {
-        let app = self.app;
-        let Some(log) = &app.history else { return self.out.push(Item::note("  불러오는 중")) };
-        enum On<'a> {
-            Tree(usize),
-            Stash(&'a git::Stash),
-        }
-        let mut on: Vec<(u64, On, Leaf)> = vec![];
-        for &i in &app.order {
-            let t = &app.trees[i];
-            let s = t.status.as_ref();
-            let mark = if s.is_some_and(|s| !s.files.is_empty()) { Mark::Dirty } else { Mark::Clean };
-            on.push((s.map_or(0, |s| s.nanos), On::Tree(i), Leaf { commit: t.head.clone(), mark }));
-        }
-        for s in &app.refs.stash {
-            on.push((s.time as u64 * 1_000_000_000, On::Stash(s), Leaf { commit: s.base.clone(), mark: Mark::Stash }));
-        }
-        on.sort_by_key(|x| std::cmp::Reverse(x.0));
-        let (on, leaves): (Vec<On>, Vec<Leaf>) = on.into_iter().map(|x| (x.1, x.2)).unzip();
-        let mut tips: HashMap<&str, Vec<&Ref>> = HashMap::new();
-        for r in app.refs.refs.iter().filter(|r| r.kind != RefKind::Tag && !pairs.contains(&r.name)) {
-            tips.entry(&r.hash).or_default().push(r);
-        }
-        let named: HashSet<&str> = tips.keys().copied().collect();
-        let lines = graph::lines(log, &leaves, &named, &app.folds);
-        // 가지가 많은 저장소에서도 이름이 보일 자리를 남긴다
-        let max = (self.w * 2 / 5).max(8);
-        let wide = lines.iter().map(|l| l.cells.len()).max().unwrap_or(0).min(max);
-        for l in lines {
-            let mut i = Item { left: vec![seg(" ", Style::new())], ..Item::default() };
-            for x in 0..wide {
-                let (ch, c) = l.cells.get(x).copied().unwrap_or((' ', 0));
-                let cut = x + 1 == wide && l.cells.len() > wide;
-                i.left.push(seg(if cut { '…' } else { ch }, fg(theme::lane(c))));
-            }
-            i = i.left("  ", Style::new());
-            let link = fg(theme::SOFT).add_modifier(Modifier::UNDERLINED);
-            i = match l.what {
-                What::Run(k, open, n) => {
-                    i.act = Some(Act::Fold(k));
-                    i.left(format!("커밋 {n}개 {}", if open { "접기" } else { "펼치기" }), link)
-                }
-                What::More(k, all, n) => {
-                    i.act = Some(Act::Fold(k));
-                    i.left(if all { "워크트리 접기".into() } else { format!("워크트리 {n}개 더 보기") }, link)
-                }
-                What::Leaf(n) => match &on[n] {
-                    On::Tree(t) => {
-                        let t = &app.trees[*t];
-                        i.act = Some(Act::Open(Id::Tree(t.path.clone())));
-                        i.fresh = app.fresh.contains_key(&t.path);
-                        let time = t.status.as_ref().map_or(0, |s| s.time());
-                        let name = if t.main { "메인 폴더" } else { &t.name };
-                        when(i.name(name, fg(theme::INK)), self.now, 0, time)
-                    }
-                    On::Stash(s) => {
-                        i.act = Some(Act::Open(Id::Stash(s.hash.clone())));
-                        when(i.prose(s.subject.clone(), fg(theme::INK)), self.now, s.files, s.time)
-                    }
-                },
-                What::Commit(n) => {
-                    let c = &log[n];
-                    i.act = Some(Act::Open(Id::Commit(c.hash.clone())));
-                    for r in tips.get(c.hash.as_str()).into_iter().flatten() {
-                        let color = if r.kind == RefKind::Remote { theme::REMOTE } else { theme::POINTER };
-                        i = i.left(format!("{} ", clip(&r.name, 26)), fg(color));
-                    }
-                    when(i.prose(c.subject.clone(), fg(theme::SOFT)), self.now, 0, c.time)
-                }
-            };
-            self.out.push(i);
-        }
-    }
 }
 
 fn when(i: Item, now: i64, files: usize, t: i64) -> Item {
     let i = if files > 0 { i.right(format!("{}개", number(files)), fg(theme::MODIFIED)) } else { i };
     i.right(format!(" {}", ago(now, t)), fg(theme::SOFT))
+}
+
+/// 커밋 그래프의 줄들. 아직 읽지 않았으면 없다
+pub fn graph(app: &App, w: usize) -> Option<Vec<Item>> {
+    let log = app.history.as_ref()?;
+    let (now, mut out) = ((app.now)(), vec![]);
+    let pairs: HashSet<String> = app.paired().into_iter().collect();
+    enum On<'a> {
+        Tree(usize),
+        Stash(&'a git::Stash),
+    }
+    let mut on: Vec<(u64, On, Leaf)> = vec![];
+    for &i in &app.order {
+        let t = &app.trees[i];
+        let s = t.status.as_ref();
+        let mark = if s.is_some_and(|s| !s.files.is_empty()) { Mark::Dirty } else { Mark::Clean };
+        on.push((s.map_or(0, |s| s.nanos), On::Tree(i), Leaf { commit: t.head.clone(), mark }));
+    }
+    for s in &app.refs.stash {
+        on.push((s.time as u64 * 1_000_000_000, On::Stash(s), Leaf { commit: s.base.clone(), mark: Mark::Stash }));
+    }
+    on.sort_by_key(|x| std::cmp::Reverse(x.0));
+    let (on, leaves): (Vec<On>, Vec<Leaf>) = on.into_iter().map(|x| (x.1, x.2)).unzip();
+    let mut tips: HashMap<&str, Vec<&Ref>> = HashMap::new();
+    for r in app.refs.refs.iter().filter(|r| r.kind != RefKind::Tag && !pairs.contains(&r.name)) {
+        tips.entry(&r.hash).or_default().push(r);
+    }
+    let named: HashSet<&str> = tips.keys().copied().collect();
+    let lines = graph::lines(log, &leaves, &named, &app.folds);
+    // 가지가 많은 저장소에서도 이름이 보일 자리를 남긴다
+    let max = (w * 2 / 5).max(8);
+    let wide = lines.iter().map(|l| l.cells.len()).max().unwrap_or(0).min(max);
+    for l in lines {
+        let mut i = Item { left: vec![seg(" ", Style::new())], ..Item::default() };
+        for x in 0..wide {
+            let (ch, c) = l.cells.get(x).copied().unwrap_or((' ', 0));
+            let cut = x + 1 == wide && l.cells.len() > wide;
+            i.left.push(seg(if cut { '…' } else { ch }, fg(theme::lane(c))));
+        }
+        i = i.left("  ", Style::new());
+        let link = fg(theme::SOFT).add_modifier(Modifier::UNDERLINED);
+        i = match l.what {
+            What::Run(k, open, n) => {
+                i.act = Some(Act::Fold(k));
+                i.left(format!("커밋 {n}개 {}", if open { "접기" } else { "펼치기" }), link)
+            }
+            What::More(k, all, n) => {
+                i.act = Some(Act::Fold(k));
+                i.left(if all { "워크트리 접기".into() } else { format!("워크트리 {n}개 더 보기") }, link)
+            }
+            What::Leaf(n) => match &on[n] {
+                On::Tree(t) => {
+                    let t = &app.trees[*t];
+                    i.act = Some(Act::Open(Id::Tree(t.path.clone())));
+                    i.fresh = app.fresh.contains_key(&t.path);
+                    let time = t.status.as_ref().map_or(0, |s| s.time());
+                    let name = if t.main { "메인 폴더" } else { &t.name };
+                    when(i.name(name, fg(theme::INK)), now, 0, time)
+                }
+                On::Stash(s) => {
+                    i.act = Some(Act::Open(Id::Stash(s.hash.clone())));
+                    when(i.prose(s.subject.clone(), fg(theme::INK)), now, s.files, s.time)
+                }
+            },
+            What::Commit(n) => {
+                let c = &log[n];
+                i.act = Some(Act::Open(Id::Commit(c.hash.clone())));
+                for r in tips.get(c.hash.as_str()).into_iter().flatten() {
+                    let color = if r.kind == RefKind::Remote { theme::REMOTE } else { theme::POINTER };
+                    i = i.left(format!("{} ", clip(&r.name, 26)), fg(color));
+                }
+                when(i.prose(c.subject.clone(), fg(theme::SOFT)), now, 0, c.time)
+            }
+        };
+        out.push(i);
+    }
+    Some(out)
 }
 
 /// 파일 트리를 만드는 방법

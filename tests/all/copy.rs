@@ -205,8 +205,8 @@ fn only_the_present_code_is_copied() {
     for _ in 0..2 {
         s.key(KeyCode::Backspace, NONE);
     }
-    s.click("▸ 커밋 그래프");
-    s.click("지난 것");
+    s.click("커밋 그래프");
+    s.click_right("지난 것");
     s.click("past.py");
     let at = no(&s, "one = 1");
     pull(&mut s, &[at]);

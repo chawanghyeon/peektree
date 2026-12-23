@@ -348,8 +348,8 @@ fn the_bottom_line_tells_only_the_keys_that_work_here() {
     s.settle();
     // 지난 커밋에서는 정의로 가지 않는다
     s.menu("Git");
-    s.click("▸ 커밋 그래프");
-    s.click("지난 일");
+    s.click("커밋 그래프");
+    s.click_right("지난 일");
     s.click("a.py");
     assert!(foot(&s).starts_with(find), "{}", s.text());
     // 떠 있는 창에서는 창의 키만 듣는다

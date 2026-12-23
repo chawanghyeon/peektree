@@ -521,8 +521,8 @@ fn the_past_is_searched_as_it_was() {
     assert_eq!(s.text(), seen);
     // 그래프에서 고른 커밋과 stash. stash의 새 파일도 찾는다
     s.menu("Git");
-    s.click("▸ 커밋 그래프");
-    s.click("옛 이름");
+    s.click("커밋 그래프");
+    s.click_right("옛 이름");
     all(&mut s, "old_name");
     s.sees("전체에서 1곳, 파일 1개");
     s.key(KeyCode::Enter, NONE);

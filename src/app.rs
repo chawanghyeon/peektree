@@ -103,12 +103,21 @@ pub struct Target {
     pub opened: HashMap<String, Load<Vec<Change>>>,
 }
 
+/// 커밋 그래프에서 보고 있는 자리
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Graph {
+    pub top: usize,
+    /// 키로 고른 줄
+    pub pick: Option<usize>,
+}
+
 /// 뒤로 갈 때 돌아올 자리
 #[derive(Clone, Debug, PartialEq)]
 struct Spot {
     id: Id,
     tab: Tab,
     mode: Option<Mode>,
+    graph: Option<Graph>,
     at: Option<Anchor>,
     hit: Option<u32>,
     mark: Option<Line>,
@@ -213,6 +222,8 @@ pub struct Tip {
 pub enum Act {
     /// Git 트리의 항목이나 접힌 커밋을 펼치고 접는다
     Fold(String),
+    /// 코드 칸에 커밋 그래프를 연다
+    Graph,
     Open(Id),
     /// 전체 파일의 폴더. 처음에는 접혀 있다
     Dir(String),
@@ -287,6 +298,8 @@ pub struct App {
     pub shut: HashSet<String>,
     pub commit: Option<String>,
     pub view: Option<View>,
+    /// 코드 대신 커밋 그래프를 보고 있으면 그 자리. 이때 `view`는 없다
+    pub graph: Option<Graph>,
     back: Vec<Spot>,
     pub find: Option<Find>,
     pub uses: Option<Uses>,
@@ -377,6 +390,7 @@ impl App {
             shut: HashSet::new(),
             commit: None,
             view: None,
+            graph: None,
             back: vec![],
             find: None,
             uses: None,
@@ -606,7 +620,7 @@ impl App {
                 None => {}
             }
         }
-        if self.folds.contains("g") {
+        if self.graph.is_some() {
             self.load_history();
         }
         self.stale = true;
@@ -812,7 +826,7 @@ impl App {
                 }
                 app.follow_ref(&old);
                 app.load_ahead();
-                if app.folds.contains("g") {
+                if app.graph.is_some() {
                     app.load_history();
                 }
             },
@@ -1011,7 +1025,7 @@ impl App {
 
     /// stash와 커밋은 고르자마자 첫 파일의 변경을 보여 준다
     fn show_first(&mut self) {
-        if self.view.is_some() || self.cur.id.live() {
+        if self.view.is_some() || self.graph.is_some() || self.cur.id.live() {
             return;
         }
         let Some(l) = self.cur.changes.ok() else { return };
@@ -1081,6 +1095,7 @@ impl App {
             id: self.cur.id.clone(),
             tab: self.tab,
             mode: self.view.as_ref().map(|v| v.mode.clone()),
+            graph: self.graph.clone(),
             at: self.view.as_ref().and_then(View::anchor),
             hit: self.view.as_ref().and_then(|v| v.hit),
             mark: self.view.as_ref().and_then(|v| v.mark),
@@ -1136,9 +1151,6 @@ impl App {
                 self.load_commit(&h);
             }
             (self.tops, self.folds, self.dirs, self.shut) = (s.tops, s.folds, s.dirs, s.shut);
-            if self.folds.contains("g") {
-                self.load_history();
-            }
             self.cursor = None;
             self.reveal = false;
             self.stale = true;
@@ -1157,7 +1169,10 @@ impl App {
                         (v.hit, v.mark) = (s.hit, s.mark);
                     }
                 }
-                None => self.view = None,
+                None => (self.view, self.graph) = (None, s.graph),
+            }
+            if self.graph.is_some() {
+                self.load_history();
             }
             return;
         }
@@ -1233,7 +1248,7 @@ impl App {
             self.against = bases.first().cloned();
             self.load_ahead();
         }
-        self.view = None;
+        (self.view, self.graph) = (None, None);
         self.commit = None;
         self.cursor = None;
         self.uses = None;
@@ -1306,12 +1321,15 @@ impl App {
         };
         self.stale = true;
         match a {
-            Act::Fold(k) => {
-                let graph = k == "g";
-                flip(&mut self.folds, k);
-                if graph && self.folds.contains("g") {
-                    self.load_history();
+            Act::Fold(k) => flip(&mut self.folds, k),
+            Act::Graph => {
+                self.cursor = None;
+                if self.graph.is_some() || self.held() {
+                    return;
                 }
+                self.remember(self.tab);
+                (self.view, self.graph) = (None, Some(Graph::default()));
+                self.load_history();
             }
             Act::Dir(k) => flip(&mut self.dirs, k),
             Act::Shut(k) => flip(&mut self.shut, k),
@@ -1415,7 +1433,7 @@ impl App {
         if let Some(n) = hit {
             v = v.hit(n);
         }
-        self.view = Some(v);
+        (self.view, self.graph) = (Some(v), None);
         self.uses = None;
         self.sync();
     }
@@ -1985,6 +2003,7 @@ impl App {
         let mode = self.view.as_ref().map(|v| &v.mode);
         match (a, mode) {
             (Act::Open(id), _) => *id == self.cur.id,
+            (Act::Graph, _) => self.graph.is_some(),
             // 메뉴를 바꾸거나 diff를 눌러 고치는 동안에도 목록에서 어느 파일인지 보인다
             (Act::File(p) | Act::Change(p) | Act::InAll(p), Some(Mode::File(q) | Mode::Diff(q) | Mode::Since(q))) => {
                 p == q

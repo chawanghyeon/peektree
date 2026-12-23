@@ -384,7 +384,7 @@ fn b12_removed_lines_and_past_commits_do_not_jump() {
     s.key(KeyCode::Char('1'), NONE);
     s.click("▾ 브랜치");
     s.click("커밋 그래프");
-    s.click("처음");
+    s.click_right("처음");
     assert!(s.head().starts_with("커밋 "), "{}", s.text());
     s.click("main.py");
     let seen = s.text();
@@ -469,20 +469,131 @@ fn b17_18_graph_hangs_worktrees_and_folds_long_runs() {
     }
     let mut s = Screen::open(&r.root);
     s.click("▾ 워크트리");
-    s.click("▸ 커밋 그래프");
+    s.click("커밋 그래프");
     s.sees("╭─");
     s.sees("워크트리 2개 더 보기");
-    s.click("워크트리 2개 더 보기");
+    s.click_right("워크트리 2개 더 보기");
     s.sees("워크트리 접기");
     for i in 0..5 {
         s.sees(&format!("t{i}"));
     }
     s.sees("커밋 5개 펼치기");
     s.misses("이어지는 3");
-    s.click("커밋 5개 펼치기");
-    s.click("이어지는 3");
+    s.click_right("커밋 5개 펼치기");
+    s.click_right("이어지는 3");
     assert!(s.head().starts_with("커밋 "), "{}", s.text());
     s.sees("바뀐 파일이 없습니다.");
+}
+
+/// 그래프는 왼쪽 목록이 아니라 코드 칸에 넓게 열리고, 뒤로 가면 보던 자리로 돌아온다
+#[test]
+fn the_graph_opens_wide_in_place_of_the_code() {
+    let r = Repo::new();
+    write(&r.root, "a.py", &long(100));
+    let title = "왼쪽 목록에는 다 들어가지 않지만 넓은 곳에서는 끝까지 보이는 제목";
+    commit(&r.root, title);
+    for i in 0..60 {
+        commit(&r.root, &format!("c{i:02}"));
+        git(&r.root, &["branch", &format!("b{i:02}")]);
+    }
+    let mut s = Screen::open(&r.root);
+    s.menu("파일");
+    s.click("a.py");
+    s.wheel(false, 5, true);
+    let code = s.text();
+    s.menu("Git");
+    s.click("▾ 브랜치");
+    let list = s.list();
+    s.click("커밋 그래프");
+    assert!(s.lines()[0].ends_with("커밋 그래프"), "{}", s.text());
+    let same = |l: &[String]| l.iter().map(|l| l.replace('❯', " ").trim_end().to_string()).collect::<Vec<_>>();
+    assert_eq!(same(&s.list()), same(&list), "왼쪽 목록은 그대로다");
+    s.sees("c59");
+    s.misses("v1 = 1");
+    // 다시 눌러도 자리를 하나 더 기억하지 않는다
+    let n = s.app.depth();
+    s.click("커밋 그래프");
+    assert_eq!(s.app.depth(), n);
+    // 휠, 막대, 키로 넘긴다. 끝을 지나치지 않는다
+    s.wheel(false, 300, true);
+    s.sees(title);
+    s.wheel(false, 1, false);
+    s.misses("처음");
+    s.key(KeyCode::Home, NONE);
+    s.sees("c59");
+    s.left_click((159, 38));
+    s.sees("처음");
+    s.key(KeyCode::Char(' '), NONE);
+    let graph = s.text();
+    s.click_right(title);
+    assert!(s.head().starts_with("커밋 "), "{}", s.text());
+    s.sees("v1 = 1");
+    s.key(KeyCode::Backspace, NONE);
+    assert_eq!(s.text(), graph);
+    s.key(KeyCode::Backspace, NONE);
+    s.menu("파일");
+    assert_eq!(s.text(), code);
+}
+
+/// 그래프에서도 화살표와 Enter로 고르고, ←와 →로 왼쪽 목록과 오간다
+#[test]
+fn the_graph_listens_to_the_arrow_keys() {
+    let r = Repo::new();
+    for i in 0..60 {
+        commit(&r.root, &format!("c{i:02}"));
+    }
+    git(&r.root, &["branch", "old", "HEAD~5"]);
+    let mut s = Screen::open(&r.root);
+    s.key(KeyCode::Up, NONE);
+    s.key(KeyCode::Up, NONE);
+    assert!(s.picked().contains("커밋 그래프"), "{}", s.text());
+    s.key(KeyCode::Enter, NONE);
+    let on = |s: &Screen| {
+        let g = s.app.graph.as_ref().unwrap();
+        let l = s.code()[g.pick.expect("고른 줄이 없음") - g.top + 1].clone();
+        assert!(l.starts_with('❯'), "{l}\n{}", s.text());
+        l
+    };
+    // 맨 위는 메인 폴더, 그 아래가 마지막 커밋이다
+    for want in ["메 인", "c59", "커 밋"] {
+        s.key(KeyCode::Down, NONE);
+        assert!(on(&s).contains(want), "{want}\n{}", s.text());
+    }
+    s.misses("c57");
+    s.key(KeyCode::Right, NONE);
+    s.sees("c57");
+    s.key(KeyCode::Left, NONE);
+    s.misses("c57");
+    s.key(KeyCode::Up, NONE);
+    // 접을 것이 없으면 왼쪽 목록으로 가고, 거기서 →로 돌아온다
+    s.key(KeyCode::Left, NONE);
+    assert!(s.picked().contains("커밋 그래프"), "{}", s.text());
+    s.key(KeyCode::Down, NONE);
+    assert!(s.picked().contains("워크트리"));
+    s.key(KeyCode::Up, NONE);
+    s.key(KeyCode::Right, NONE);
+    assert!(on(&s).contains("c59"), "{}", s.text());
+    // 화면 밖으로 가면 따라 내려간다
+    s.buf.resize(ratatui::layout::Rect::new(0, 0, 160, 10));
+    s.settle();
+    s.key(KeyCode::Down, NONE);
+    s.key(KeyCode::Right, NONE);
+    for _ in 0..4 {
+        s.key(KeyCode::Down, NONE);
+    }
+    s.key(KeyCode::Down, NONE);
+    s.key(KeyCode::Down, NONE);
+    s.key(KeyCode::Down, NONE);
+    assert!(!on(&s).is_empty(), "{}", s.text());
+    let seen = s.text();
+    s.key(KeyCode::Enter, NONE);
+    assert!(s.head().starts_with("커밋 "), "{}", s.text());
+    s.key(KeyCode::Backspace, NONE);
+    assert_eq!(s.text(), seen);
+    // 다른 메뉴에서는 화살표가 그 메뉴의 목록을 고른다
+    s.key(KeyCode::Char('2'), NONE);
+    s.key(KeyCode::Down, NONE);
+    assert!(!s.picked().is_empty() && s.app.cursor.is_some());
 }
 
 #[test]
@@ -584,10 +695,12 @@ fn back_returns_across_worktrees_menus_and_places() {
     keep(&s);
     s.menu("Git");
     s.click("▾ 브랜치");
-    s.click("▸ 커밋 그래프");
-    s.click("처음");
+    s.click("커밋 그래프");
+    s.click_right("처음");
     assert!(s.head().starts_with("커밋 "), "{}", s.text());
     // 거꾸로 하나씩 돌아온다. 메뉴만 바꾼 것은 세지 않는다
+    s.key(KeyCode::Backspace, NONE);
+    s.sees("← 뒤로  커밋 그래프");
     s.key(KeyCode::Backspace, NONE);
     s.menu("파일");
     same(&s, &seen[3]);
@@ -767,7 +880,7 @@ fn back_retraces_a_random_walk() {
     write(&r.root, "keep.py", "k = 1\n");
     git(&r.root, &["stash", "push", "-qu", "-m", "잠깐"]);
     let mut s = Screen::open(&a);
-    for t in ["▸ stash", "▾ 브랜치", "▸ 커밋 그래프"] {
+    for t in ["▸ stash", "▾ 브랜치"] {
         s.click(t);
     }
     s.menu("파일");
@@ -784,10 +897,10 @@ fn back_retraces_a_random_walk() {
     s.settle();
     let mut seen = vec![];
     let depth = |s: &Screen| s.app.depth();
-    for _ in 0..300 {
+    for _ in 0..450 {
         let n = depth(&s);
         let mut now = (s.app.cur.id.clone(), s.text());
-        match dice(7) {
+        match dice(8) {
             0 => {
                 if s.app.tab != Tab::Git {
                     s.key(KeyCode::Char('1'), NONE);
@@ -810,6 +923,17 @@ fn back_retraces_a_random_walk() {
                 let i = dice(4) + 1;
                 if s.app.tabs().get(i).is_some_and(|t| *t != s.app.tab) {
                     s.key(KeyCode::Char(['1', '2', '3', '4', '5'][i]), NONE);
+                }
+            }
+            // 커밋 그래프를 열고, 열려 있으면 그 안의 것을 누른다
+            4 => {
+                if s.app.tab == Tab::Git && s.at("커밋 그래프", true).is_some_and(|p| p.1 > 0) {
+                    s.click("커밋 그래프");
+                } else if s.app.graph.is_some() {
+                    let t = ["큰 파일", "  aa ", "잠깐"][dice(3)];
+                    if s.at(t, false).is_some() {
+                        s.click_right(t);
+                    }
                 }
             }
             _ => {

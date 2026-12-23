@@ -288,7 +288,7 @@ mod tests {
         let mut app = App::open(d.path(), tx.clone(), None).unwrap();
         app.idle = Duration::from_millis(50);
         // 시간은 커밋 그래프에 나온다
-        app.act(peektree::app::Act::Fold("g".into()));
+        app.act(peektree::app::Act::Graph);
         let out = Out::default();
         let seen = out.clone();
         let user = std::thread::spawn(move || {

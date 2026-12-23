@@ -1,6 +1,6 @@
 //! 화면을 그리고, 클릭과 키를 앱의 동작으로 바꾼다.
 
-use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, Uses, short};
+use crate::app::{Act, App, Graph, Hot, Id, Load, Tab, UseRow, Uses, short};
 use crate::diff::{self, Doc, NONE, Row};
 use crate::edit::Go;
 use crate::git::Kind;
@@ -73,6 +73,8 @@ const LIST: u16 = 36;
 pub struct Ui {
     items: Vec<Item>,
     wide: u16,
+    /// 커밋 그래프의 줄과 그때의 폭. 열지 않았거나 읽는 중이면 없다
+    graph: Option<(u16, Vec<Item>)>,
     /// 목록을 접고 메뉴만 남겼는지
     shut: bool,
     /// 메뉴의 폭
@@ -175,6 +177,9 @@ impl Ui {
         let named = if icons { self.icons(app, buf) } else { self.menu(app, buf) };
         if !self.shut {
             self.head(app, buf);
+        }
+        if app.stale {
+            self.graph = None;
         }
         self.list(app, buf);
         self.title(app, buf);
@@ -480,6 +485,9 @@ impl Ui {
         if on {
             self.hots.push((back, Hot::Back));
         }
+        if app.graph.is_some() {
+            put(buf, x, y, end, "커밋 그래프", fg(theme::STRONG));
+        }
         let Some(v) = &app.view else { return };
         let soft = fg(theme::SOFT);
         let mut tail: Vec<Seg> = vec![];
@@ -552,6 +560,12 @@ impl Ui {
         if app.shape != shape {
             app.resize(shape);
         }
+        if let Some(g) = &mut app.graph {
+            let mut g = std::mem::take(g);
+            self.graph(app, buf, &mut g);
+            app.graph = Some(g);
+            return;
+        }
         let hint = |buf: &mut Buffer, t: &str| put(buf, r.x + 2, r.y, r.right(), t, fg(theme::SOFT));
         let Some(v) = &app.view else {
             hint(buf, "왼쪽에서 파일을 고르면 여기에 코드가 나옵니다.");
@@ -587,6 +601,77 @@ impl Ui {
         self.matches(app, buf);
         self.pulled(app, buf);
         self.link(app, buf);
+    }
+
+    /// 코드 칸에 커밋 그래프를 그린다
+    fn graph(&mut self, app: &App, buf: &mut Buffer, g: &mut Graph) {
+        let r = self.body;
+        let old = self.graph.take().filter(|g| g.0 == r.width);
+        let Some(items) = old.map(|g| g.1).or_else(|| side::graph(app, r.width as usize)) else {
+            put(buf, r.x + 2, r.y, r.right(), "불러오는 중", fg(theme::SOFT));
+            return;
+        };
+        g.top = g.top.min(items.len().saturating_sub(r.height as usize));
+        g.pick = g.pick.map(|p| p.min(items.len().saturating_sub(1)));
+        for (i, y) in (g.top..items.len()).zip(r.top()..r.bottom()) {
+            self.item(app, buf, &items[i], Rect::new(r.x, y, r.width, 1), g.pick == Some(i), false, theme::BG);
+        }
+        let b = Rect::new(r.right() - 1, r.y, 1, r.height);
+        if bar(buf, b, g.top as u64, items.len() as u64, theme::BG) {
+            self.hots.push((b, Hot::Bar));
+        }
+        self.graph = Some((r.width, items));
+    }
+
+    /// 코드 칸 전체의 높이
+    fn all(&self, app: &App) -> u64 {
+        let graph = self.graph.as_ref().filter(|_| app.graph.is_some());
+        graph.map_or_else(|| app.view.as_ref().map_or(0, |v| v.extent().1), |g| g.1.len() as u64)
+    }
+
+    /// 코드나 커밋 그래프를 넘긴다
+    fn scroll(&self, app: &mut App, by: i64) {
+        match &mut app.graph {
+            // 아래 끝은 그릴 때 맞춘다. 한 번에 여러 번 넘겨도 끝을 지나치지 않게 여기서도 막는다
+            Some(g) => {
+                let max = self.graph.as_ref().map_or(0, |x| x.1.len()).saturating_sub(self.body.height as usize);
+                g.top = (g.top as i64 + by).clamp(0, max as i64) as usize;
+            }
+            None => app.scroll(by),
+        }
+    }
+
+    /// 커밋 그래프가 화살표 키를 듣는지. 왼쪽 목록에서 고르고 있으면 듣지 않는다
+    fn graphing(&self, app: &App) -> bool {
+        app.graph.is_some() && app.cursor.is_none() && (app.tab == Tab::Git || self.shut)
+    }
+
+    fn graph_key(&self, app: &mut App, k: KeyCode) {
+        let (Some(g), Some((_, items))) = (&mut app.graph, &self.graph) else { return };
+        let act = g.pick.and_then(|p| items.get(p)?.act.clone());
+        let h = self.body.height as usize;
+        match (k, act) {
+            (KeyCode::Up | KeyCode::Down, _) => {
+                // 처음에는 보이는 첫 줄에서 시작한다
+                let i = match g.pick {
+                    None => g.top,
+                    Some(p) if k == KeyCode::Up => p.saturating_sub(1),
+                    Some(p) => (p + 1).min(items.len().saturating_sub(1)),
+                };
+                g.pick = Some(i);
+                g.top = g.top.clamp((i + 1).saturating_sub(h), i);
+            }
+            (KeyCode::Enter, Some(a)) => app.act(a),
+            (KeyCode::Left | KeyCode::Right, Some(Act::Fold(f))) if app.folds.contains(&f) != (k == KeyCode::Right) => {
+                app.act(Act::Fold(f));
+            }
+            // 왼쪽 목록으로 돌아간다
+            (KeyCode::Left, _) if !self.shut => {
+                app.cursor = self.items.iter().position(|i| i.act == Some(Act::Graph));
+                app.reveal = true;
+            }
+            _ => {}
+        }
     }
 
     /// 찾는 글자와 맞은 곳을 밝힌다
@@ -760,8 +845,8 @@ impl Ui {
                 find[1],
                 (2, view.is_some_and(View::stepped), "n 다음 변경"),
                 (7, true, "tab 메뉴"),
-                (6, !self.shut, "↑↓ 고르기"),
-                (5, view.is_some_and(|v| v.extent().1 > app.shape.height as u64), "space 내리기"),
+                (6, !self.shut || app.graph.is_some(), "↑↓ 고르기"),
+                (5, self.all(app) > app.shape.height as u64, "space 내리기"),
                 (8, app.can_back(), "backspace 뒤로"),
                 (0, true, "q 끝내기"),
             ]
@@ -1078,7 +1163,7 @@ impl Ui {
             let t = app.tops.entry(app.tab).or_default();
             *t = step(*t);
         } else {
-            app.scroll(by);
+            self.scroll(app, by);
         }
     }
 
@@ -1129,12 +1214,15 @@ impl Ui {
     }
 
     fn seek(&mut self, app: &mut App, y: u16) {
-        let Some((_, all)) = app.view.as_ref().map(|v| v.extent()) else { return };
+        let all = self.all(app);
         let r = self.body;
         let y = y.saturating_sub(r.y).min(r.height - 1) as u64;
         // 누른 자리가 막대의 가운데가 되게 한다
         let at = (all * y / r.height as u64).saturating_sub(r.height as u64 / 2);
-        app.seek(at);
+        match &mut app.graph {
+            Some(g) => g.top = at as usize,
+            None => app.seek(at),
+        }
     }
 
     fn key(&mut self, app: &mut App, k: KeyEvent) {
@@ -1211,20 +1299,20 @@ impl Ui {
         match k.code {
             KeyCode::Char('p' | 'ㅔ') if ctrl => app.start_find(),
             KeyCode::Char('f' | 'ㄹ') if ctrl => app.start_search(),
-            KeyCode::Char('d' | 'ㅇ') if ctrl => app.scroll(page / 2),
-            KeyCode::Char('u' | 'ㅕ') if ctrl => app.scroll(-page / 2),
+            KeyCode::Char('d' | 'ㅇ') if ctrl => self.scroll(app, page / 2),
+            KeyCode::Char('u' | 'ㅕ') if ctrl => self.scroll(app, -page / 2),
             _ if back => app.go_back(),
             KeyCode::Char(_) if ctrl || alt => {}
             // 한글을 치는 상태에서도 같은 자리의 키가 듣는다
             KeyCode::Char('q' | 'ㅂ') => app.close(),
-            KeyCode::Char('j' | 'ㅓ') => app.scroll(1),
-            KeyCode::Char('k' | 'ㅏ') => app.scroll(-1),
+            KeyCode::Char('j' | 'ㅓ') => self.scroll(app, 1),
+            KeyCode::Char('k' | 'ㅏ') => self.scroll(app, -1),
             // 한글 자판에서는 터미널이 Shift를 알려 줄 때만 이전으로 간다
             KeyCode::Char('n' | 'N' | 'ㅜ') => app.step(!k.modifiers.contains(KeyModifiers::SHIFT)),
-            KeyCode::Char(' ') | KeyCode::PageDown => app.scroll(page),
-            KeyCode::PageUp => app.scroll(-page),
-            KeyCode::Home => app.scroll(-(u32::MAX as i64)),
-            KeyCode::End => app.scroll(u32::MAX as i64),
+            KeyCode::Char(' ') | KeyCode::PageDown => self.scroll(app, page),
+            KeyCode::PageUp => self.scroll(app, -page),
+            KeyCode::Home => self.scroll(app, -(u32::MAX as i64)),
+            KeyCode::End => self.scroll(app, u32::MAX as i64),
             KeyCode::Backspace => app.go_back(),
             KeyCode::Char(c @ '1'..='5') => {
                 if let Some(t) = app.tabs().get(c as usize - '1' as usize) {
@@ -1236,6 +1324,11 @@ impl Ui {
                 let i = t.iter().position(|t| *t == app.tab).unwrap_or(0);
                 let n = if k.code == KeyCode::Tab { i + 1 } else { i + t.len() - 1 };
                 self.choose(app, t[n % t.len()]);
+            }
+            k @ (KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Left | KeyCode::Right)
+                if self.graphing(app) =>
+            {
+                self.graph_key(app, k);
             }
             // 접힌 목록에서는 고를 것이 보이지 않는다
             KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Left | KeyCode::Right if self.shut => {}
@@ -1282,6 +1375,8 @@ impl Ui {
     fn fold(&self, app: &mut App, open: bool) {
         let Some(a) = self.picked(app) else { return };
         let now = match &a {
+            // 열려 있으면 화살표 키가 그래프로 넘어간다
+            Act::Graph if open => return app.act(a),
             Act::Fold(k) => app.folds.contains(k),
             Act::Dir(k) => app.dirs.contains(k),
             Act::Shut(k) => !app.shut.contains(k),

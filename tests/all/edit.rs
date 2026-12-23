@@ -584,7 +584,7 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
     s.left_click(after(&s, "x = f()"));
     s.typed("0");
     type Way = (&'static str, fn(&mut Screen));
-    let ways: [Way; 11] = [
+    let ways: [Way; 12] = [
         ("오른쪽 클릭", |s| {
             s.mouse(MouseEventKind::Down(MouseButton::Right), (150, 20), NONE);
             s.settle();
@@ -611,6 +611,10 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
         ("브랜치", |s| {
             s.menu("Git");
             s.click("  main");
+        }),
+        ("커밋 그래프", |s| {
+            s.menu("Git");
+            s.click("커밋 그래프");
         }),
         ("커밋", |s| {
             s.menu_of("커밋", 1);

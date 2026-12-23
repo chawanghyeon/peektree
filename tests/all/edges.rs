@@ -209,7 +209,7 @@ fn a_reverted_file_says_so() {
 fn a_page_of_all_changes_and_the_graph_follow_edits() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    s.click("▸ 커밋 그래프");
+    s.click("커밋 그래프");
     commit(&r.root, "새 커밋");
     reread(&mut s);
     s.sees("새 커밋");
@@ -876,7 +876,7 @@ fn long_histories_stop_after_the_last_branch() {
     }
     let mut s = Screen::open(&r.root);
     s.click("▾ 워크트리");
-    s.click("▸ 커밋 그래프");
+    s.click("커밋 그래프");
     let n = s.app.history.as_ref().unwrap().len();
     assert_eq!(n, 6, "보이는 가지가 모두 나오면 조금만 더 읽는다");
 }
@@ -958,7 +958,7 @@ fn a_repo_without_commits_can_be_read() {
     s.key(KeyCode::Char('5'), NONE);
     s.sees("기준인 main, staging이 없습니다.");
     s.menu("Git");
-    s.click("▸ 커밋 그래프");
+    s.click("커밋 그래프");
     s.sees("미커밋");
 }
 
@@ -1027,8 +1027,8 @@ fn a_branch_page_does_not_claim_uncommitted_changes() {
     s.sees("1개 파일 +");
     s.click("mine.py");
     s.menu("Git");
-    s.click("▸ 커밋 그래프");
-    assert_eq!(s.color("origin/far", true).0, theme::REMOTE);
+    s.click("커밋 그래프");
+    assert_eq!(s.color("origin/far", false).0, theme::REMOTE);
     s.click("  work  ");
     s.menu("diff");
     s.sees("1개 파일");
@@ -1059,7 +1059,7 @@ fn long_names_keep_their_end() {
         write(&r.root, &format!("reject_sales_order_request_after_{end}.py"), "x = 1\n");
     }
     git(&r.root, &["switch", "-qc", "work"]);
-    commit(&r.root, "아주 길어서 목록에 다 들어가지 않는 커밋의 제목입니다");
+    commit(&r.root, &format!("아주 길어서 {}다 들어가지 않는 커밋의 제목입니다", "넓은 곳에도 ".repeat(12)));
     let mut s = Screen::open(&r.root);
     s.menu("파일");
     for end in ["proval.py", "fusal.py"] {
@@ -1067,7 +1067,7 @@ fn long_names_keep_their_end() {
         assert!(l.contains("reject_sales_order") && l.contains('…'), "{l}");
     }
     s.menu("Git");
-    s.click("▸ 커밋 그래프");
+    s.click("커밋 그래프");
     s.sees("아주 길어서");
     s.misses("제목입니다");
 }
