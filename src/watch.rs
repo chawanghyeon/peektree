@@ -1,7 +1,6 @@
 //! 폴더가 바뀌면 어느 워크트리를 다시 읽을지 알려 준다.
 
 use crate::git;
-use notify::{Event, EventKind, EventKindMask, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -47,16 +46,13 @@ struct Shared {
     gits: HashMap<PathBuf, PathBuf>,
     /// 알렸지만 아직 다시 읽지 않은 것. 같은 알림을 쌓지 않는다
     told: HashSet<Dirty>,
+    known: ears::Known,
 }
 
 impl Shared {
-    /// 새로 알릴 것
-    fn hear(&mut self, e: &Event) -> Vec<Dirty> {
-        if matches!(e.kind, EventKind::Access(_)) {
-            return vec![];
-        }
-        let all: Vec<Dirty> = e.paths.iter().filter_map(|p| self.which(p)).collect();
-        all.into_iter().filter(|d| self.told.insert(d.clone())).collect()
+    /// 새로 알릴 것이면 답한다
+    fn fresh(&mut self, d: Option<Dirty>) -> Option<Dirty> {
+        d.filter(|d| self.told.insert(d.clone()))
     }
 
     fn which(&self, p: &Path) -> Option<Dirty> {
@@ -88,17 +84,11 @@ impl Shared {
 }
 
 pub struct Watch {
-    watcher: Option<Box<dyn Watcher + Send>>,
+    ears: Option<ears::Ears>,
     how: How,
     shared: Arc<Mutex<Shared>>,
-    watched: HashSet<PathBuf>,
     /// 알림이 오지 않는 곳이라 시간마다 다시 읽어야 한다
     pub poll: bool,
-}
-
-/// 기본 설정은 다른 프로그램이 파일을 읽으려고 열 때마다 깨운다
-fn config() -> notify::Config {
-    notify::Config::default().with_event_kinds(EventKindMask::CORE)
 }
 
 fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -108,15 +98,9 @@ fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 impl Watch {
     pub fn new(common: &Path, how: How, tell: impl Fn(Dirty) + Send + 'static) -> Self {
         let shared = Arc::new(Mutex::new(Shared { common: common.into(), ..Default::default() }));
-        let s = shared.clone();
-        let hear = move |e: notify::Result<Event>| {
-            let Ok(e) = e else { return };
-            lock(&s).hear(&e).into_iter().for_each(&tell);
-        };
-        let watcher = notify::RecommendedWatcher::new(hear, config());
-        let watcher = watcher.ok().map(|w| Box::new(w) as Box<dyn Watcher + Send>);
-        let poll = watcher.is_none() || how == How::Poll;
-        Self { watcher, how, shared, watched: HashSet::new(), poll }
+        let ears = ears::Ears::new(shared.clone(), tell).ok();
+        let poll = ears.is_none() || how == How::Poll;
+        Self { ears, how, shared, poll }
     }
 
     /// 폴더마다 하나씩 살펴야 하는지
@@ -137,39 +121,14 @@ impl Watch {
             s.roots = roots.iter().cloned().collect();
             s.common.clone()
         };
-        if self.by_folder() {
-            // git이 아는 폴더만 고른다
-            self.add(&common, false);
-            for d in ["refs", "logs", "modules"] {
-                self.add(&common.join(d), true);
-            }
-            self.add(&common.join("worktrees"), false);
-            let gits: Vec<PathBuf> = lock(&self.shared).gits.keys().cloned().collect();
-            for d in gits {
-                self.add(&d, false);
-            }
-        } else {
-            let mut all: Vec<&Path> = roots.iter().map(PathBuf::as_path).chain([common.as_path()]).collect();
-            all.sort();
-            let mut last: Option<&Path> = None;
-            for r in all {
-                if last.is_none_or(|l| !r.starts_with(l)) {
-                    self.add(r, true);
-                    last = Some(r);
-                }
-            }
-        }
-        let gone: Vec<PathBuf> = self.watched.iter().filter(|p| !p.exists()).cloned().collect();
-        for p in gone {
-            self.watched.remove(&p);
-            if let Some(w) = &mut self.watcher {
-                let _ = w.unwatch(&p);
-            }
+        if let Some(e) = &mut self.ears {
+            self.poll |= !e.roots(&common, roots);
         }
     }
 
     /// 파일이 들어 있는 폴더를 하나씩 살핀다. 새로 살피기 시작한 폴더가 있으면 참
     pub fn files<'a>(&mut self, root: &Path, files: impl Iterator<Item = &'a str>) -> bool {
+        let Some(e) = &mut self.ears else { return false };
         let mut dirs: HashSet<&Path> = HashSet::from([Path::new("")]);
         for f in files {
             for d in Path::new(f).ancestors().skip(1) {
@@ -178,29 +137,239 @@ impl Watch {
                 }
             }
         }
-        let mut new = false;
-        for d in dirs {
-            new |= self.add(&root.join(d), false);
-        }
+        let (new, ok) = e.folders(root, dirs.into_iter());
+        self.poll |= !ok;
         new
     }
+}
 
-    fn add(&mut self, p: &Path, deep: bool) -> bool {
-        // 붙어 있던 폴더가 지워졌다 다시 생기면 새로 살펴야 한다
-        if self.watched.contains(p) || !p.is_dir() {
-            return false;
+/// 리눅스는 폴더마다 하나씩 살펴야 하고 그 수가 수만 개다. 폴더의 경로를 들고 있지 않고
+/// 커널이 준 번호마다 어느 워크트리인지만 적어 둔다. 이미 살피는지, 지워졌는지도 커널이 안다.
+#[cfg(target_os = "linux")]
+mod ears {
+    use super::{Dirty, Shared, lock};
+    use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
+    use rustix::io::Errno;
+    use std::collections::HashMap;
+    use std::ffi::OsStr;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    pub struct Known {
+        /// 커널이 준 번호 → `trees`의 자리
+        pub folders: HashMap<i32, u32>,
+        trees: Vec<PathBuf>,
+        /// git 폴더. 참이면 그 아래에 새로 생기는 폴더도 살핀다
+        pub gits: HashMap<i32, (PathBuf, bool)>,
+    }
+
+    pub struct Ears {
+        pub fd: Arc<OwnedFd>,
+        stop: Arc<OwnedFd>,
+        shared: Arc<Mutex<Shared>>,
+    }
+
+    impl Drop for Ears {
+        fn drop(&mut self) {
+            let _ = rustix::io::write(&self.stop, &1u64.to_ne_bytes());
         }
-        let Some(w) = &mut self.watcher else { return false };
-        let mode = if deep { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
-        match w.watch(p, mode) {
-            Ok(()) => {
-                self.watched.insert(p.into());
-                true
+    }
+
+    impl Ears {
+        pub fn new(shared: Arc<Mutex<Shared>>, tell: impl Fn(Dirty) + Send + 'static) -> rustix::io::Result<Self> {
+            let fd = Arc::new(inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?);
+            let stop = Arc::new(eventfd(0, EventfdFlags::CLOEXEC)?);
+            let (f, s, k) = (fd.clone(), stop.clone(), shared.clone());
+            std::thread::spawn(move || listen(&f, &s, &k, tell));
+            Ok(Self { fd, stop, shared })
+        }
+
+        /// git이 아는 폴더만 고른다. 거절당하면 거짓
+        pub fn roots(&mut self, common: &Path, _: &[PathBuf]) -> bool {
+            let mut all: Vec<(PathBuf, bool)> = vec![(common.into(), false), (common.join("worktrees"), false)];
+            all.extend(["refs", "logs", "modules"].map(|d| (common.join(d), true)));
+            all.extend(lock(&self.shared).gits.keys().map(|d| (d.clone(), false)));
+            all.into_iter().fold(true, |ok, (p, deep)| git(&self.fd, &self.shared, p, deep) && ok)
+        }
+
+        /// 새로 살피기 시작한 폴더가 있는지와, 거절당하지 않았는지
+        pub fn folders<'a>(&mut self, dir: &Path, all: impl Iterator<Item = &'a Path>) -> (bool, bool) {
+            let i = {
+                let mut s = lock(&self.shared);
+                // 서브모듈은 그것이 든 워크트리로 알린다
+                let root = dir.ancestors().find(|a| s.roots.contains(*a)).unwrap_or(dir).to_path_buf();
+                let trees = &mut s.known.trees;
+                trees.iter().position(|t| *t == root).unwrap_or_else(|| {
+                    trees.push(root);
+                    trees.len() - 1
+                }) as u32
+            };
+            let (mut new, mut ok) = (false, true);
+            for d in all {
+                // 번호를 적기 전에 알림이 먼저 처리되지 않게 잠근 채로 살핀다
+                let mut s = lock(&self.shared);
+                match watch(&self.fd, &dir.join(d)) {
+                    Ok(Some(n)) => new |= s.known.folders.insert(n, i) != Some(i),
+                    Ok(None) => {}
+                    Err(_) => ok = false,
+                }
             }
-            Err(_) => {
-                self.poll = true;
-                false
+            (new, ok)
+        }
+    }
+
+    /// 이미 살피는 폴더면 커널이 같은 번호를 준다. 없는 폴더면 `None`
+    fn watch(fd: &OwnedFd, p: &Path) -> rustix::io::Result<Option<i32>> {
+        // 다른 프로그램이 파일을 읽으려고 열 때는 깨우지 않는다
+        let what = WatchFlags::CREATE
+            | WatchFlags::DELETE
+            | WatchFlags::DELETE_SELF
+            | WatchFlags::MODIFY
+            | WatchFlags::ATTRIB
+            | WatchFlags::MOVE
+            | WatchFlags::ONLYDIR;
+        match inotify::add_watch(fd, p, what) {
+            Ok(n) => Ok(Some(n)),
+            Err(Errno::NOENT | Errno::NOTDIR) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn git(fd: &OwnedFd, shared: &Mutex<Shared>, p: PathBuf, deep: bool) -> bool {
+        {
+            let mut s = lock(shared);
+            match watch(fd, &p) {
+                Ok(Some(n)) => s.known.gits.insert(n, (p.clone(), deep)),
+                Ok(None) => return true,
+                Err(_) => return false,
+            };
+        }
+        let mut ok = true;
+        for e in std::fs::read_dir(p).ok().filter(|_| deep).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                ok &= git(fd, shared, e.path(), true);
             }
+        }
+        ok
+    }
+
+    fn listen(fd: &OwnedFd, stop: &OwnedFd, shared: &Mutex<Shared>, tell: impl Fn(Dirty)) {
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut r = Reader::new(fd, &mut buf);
+        loop {
+            match r.next() {
+                Ok(e) => {
+                    let name = OsStr::from_bytes(e.file_name().map_or(b"", |n| n.to_bytes()));
+                    let (born, all) = hear(&mut lock(shared), e.wd(), e.events(), name);
+                    // 알리기 전에 살펴야 그 사이에 생긴 것을 놓치지 않는다
+                    if let Some(p) = born {
+                        git(fd, shared, p, true);
+                    }
+                    all.into_iter().for_each(&tell);
+                }
+                Err(Errno::INTR) => {}
+                Err(Errno::AGAIN) => {
+                    let mut on = [PollFd::new(fd, PollFlags::IN), PollFd::new(stop, PollFlags::IN)];
+                    let _ = poll(&mut on, None);
+                    if !on[1].revents().is_empty() {
+                        return;
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// 새로 살펴야 할 git 폴더와 새로 알릴 것
+    pub fn hear(s: &mut Shared, n: i32, what: ReadFlags, name: &OsStr) -> (Option<PathBuf>, Vec<Dirty>) {
+        if what.contains(ReadFlags::QUEUE_OVERFLOW) {
+            // 놓친 알림이 무엇인지 모르므로 모두 다시 읽는다
+            let all: Vec<Dirty> = s.roots.iter().cloned().map(Dirty::Tree).chain([Dirty::Repo]).collect();
+            return (None, all.into_iter().filter_map(|d| s.fresh(Some(d))).collect());
+        }
+        if what.contains(ReadFlags::IGNORED) {
+            s.known.folders.remove(&n);
+            s.known.gits.remove(&n);
+            return (None, vec![]);
+        }
+        if let Some((p, deep)) = s.known.gits.get(&n) {
+            let (p, deep) = (if name.is_empty() { p.clone() } else { p.join(name) }, *deep);
+            let d = s.which(&p);
+            let born =
+                deep && what.contains(ReadFlags::ISDIR) && what.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO);
+            return (born.then_some(p), s.fresh(d).into_iter().collect());
+        }
+        let tree = s.known.folders.get(&n).map(|i| &s.known.trees[*i as usize]);
+        // 서브모듈처럼 안에 든 저장소의 .git 폴더는 뺀다
+        let d = tree.filter(|t| name != ".git" && s.roots.contains(*t)).map(|t| Dirty::Tree(t.clone()));
+        (None, s.fresh(d).into_iter().collect())
+    }
+}
+
+/// 다른 운영체제는 폴더 하나를 살피면 그 아래가 모두 따라온다
+#[cfg(not(target_os = "linux"))]
+mod ears {
+    use super::{Dirty, Shared, lock};
+    use notify::{Event, EventKind, EventKindMask, RecursiveMode, Watcher};
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    pub type Known = ();
+
+    pub struct Ears {
+        watcher: notify::RecommendedWatcher,
+        watched: HashSet<PathBuf>,
+    }
+
+    impl Ears {
+        pub fn new(shared: Arc<Mutex<Shared>>, tell: impl Fn(Dirty) + Send + 'static) -> notify::Result<Self> {
+            let hear = move |e: notify::Result<Event>| {
+                let Ok(e) = e else { return };
+                if matches!(e.kind, EventKind::Access(_)) {
+                    return;
+                }
+                let mut s = lock(&shared);
+                for p in &e.paths {
+                    let d = s.which(p);
+                    s.fresh(d).into_iter().for_each(&tell);
+                }
+            };
+            let config = notify::Config::default().with_event_kinds(EventKindMask::CORE);
+            Ok(Self { watcher: notify::RecommendedWatcher::new(hear, config)?, watched: HashSet::new() })
+        }
+
+        /// 거절당하면 거짓
+        pub fn roots(&mut self, common: &Path, roots: &[PathBuf]) -> bool {
+            let gone: Vec<PathBuf> = self.watched.iter().filter(|p| !p.exists()).cloned().collect();
+            for p in gone {
+                self.watched.remove(&p);
+                let _ = self.watcher.unwatch(&p);
+            }
+            let mut all: Vec<&Path> = roots.iter().map(PathBuf::as_path).chain([common]).collect();
+            all.sort();
+            let (mut last, mut ok): (Option<&Path>, bool) = (None, true);
+            for r in all {
+                if last.is_some_and(|l| r.starts_with(l)) {
+                    continue;
+                }
+                last = Some(r);
+                if !self.watched.contains(r) && r.is_dir() {
+                    match self.watcher.watch(r, RecursiveMode::Recursive) {
+                        Ok(()) => drop(self.watched.insert(r.into())),
+                        Err(_) => ok = false,
+                    }
+                }
+            }
+            ok
+        }
+
+        pub fn folders<'a>(&mut self, _: &Path, _: impl Iterator<Item = &'a Path>) -> (bool, bool) {
+            (false, true)
         }
     }
 }
@@ -230,7 +399,7 @@ mod tests {
             common: "/r/.git".into(),
             roots: ["/r", "/r/w/a"].map(PathBuf::from).into(),
             gits: [("/r/.git", "/r"), ("/r/.git/worktrees/a", "/r/w/a")].map(|(k, v)| (k.into(), v.into())).into(),
-            told: HashSet::new(),
+            ..Default::default()
         };
         let tree = |p: &str| Some(Dirty::Tree(p.into()));
         for (p, want) in [
@@ -270,51 +439,42 @@ mod tests {
     #[test]
     fn a_change_is_told_once_until_it_is_taken() {
         let mut s = Shared { roots: [PathBuf::from("/r")].into(), common: "/r/.git".into(), ..Default::default() };
-        let e = |k| Event::new(k).add_path("/r/a.py".into()).add_path("/r/b.py".into());
-        let any = EventKind::Any;
-        assert_eq!(s.hear(&e(EventKind::Access(notify::event::AccessKind::Any))), []);
-        assert_eq!(s.hear(&e(any)), [Dirty::Tree("/r".into())]);
-        assert_eq!(s.hear(&e(any)), []);
+        let d = Dirty::Tree("/r".into());
+        assert_eq!(s.fresh(None), None);
+        assert_eq!(s.fresh(Some(d.clone())), Some(d.clone()));
+        assert_eq!(s.fresh(Some(d.clone())), None);
         let mut w = Watch::new(Path::new("/r/.git"), How::Deep, |_| {});
         w.shared = Arc::new(Mutex::new(s));
-        w.taken(&Dirty::Tree("/r".into()));
-        assert_eq!(lock(&w.shared).hear(&e(any)), [Dirty::Tree("/r".into())]);
+        w.taken(&d);
+        assert_eq!(lock(&w.shared).fresh(Some(d.clone())), Some(d));
     }
 
-    /// 살필 수 있는 폴더 수를 넘긴 리눅스처럼 모두 거절한다
-    struct Full;
-
-    impl Watcher for Full {
-        fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
-            Ok(Full)
-        }
-        fn watch(&mut self, _: &Path, _: RecursiveMode) -> notify::Result<()> {
-            Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch))
-        }
-        fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
-            Ok(())
-        }
-        fn kind() -> notify::WatcherKind {
-            notify::WatcherKind::NullWatcher
-        }
-    }
-
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_refused_watch_falls_back_to_reading_again() {
         let d = tempfile::tempdir().unwrap();
         let mut w = Watch::new(d.path(), How::Folders, |_| {});
-        w.watcher = Some(Box::new(Full::new(|_| {}, notify::Config::default()).unwrap()));
+        assert!(w.files(d.path(), ["a.py"].into_iter()) && !w.poll);
+        // 살필 수 있는 폴더 수를 넘긴 것처럼 모두 거절한다
+        w.ears.as_mut().unwrap().fd = Arc::new(std::fs::File::open(d.path()).unwrap().into());
         assert!(!w.files(d.path(), ["a.py"].into_iter()));
         assert!(w.poll);
-        // 없어진 폴더는 더 살피지 않는다
-        w.watched.insert(d.path().join("gone"));
-        w.roots(&[]);
-        assert!(w.watched.is_empty());
-        assert_eq!(Full::kind(), notify::WatcherKind::NullWatcher);
-        w.watcher = None;
+        w.ears = None;
         assert!(!w.files(d.path(), ["a.py"].into_iter()));
     }
 
+    #[cfg(target_os = "linux")]
+    fn within(what: &str, mut ok: impl FnMut() -> bool) {
+        for _ in 0..1000 {
+            if ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("10초 안에 되지 않음: {what}");
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn folders_are_watched_one_by_one_and_forgotten_when_gone() {
         let d = tempfile::tempdir().unwrap();
@@ -322,20 +482,47 @@ mod tests {
         for p in [".git/refs", ".git/worktrees", "src/deep", "docs"] {
             std::fs::create_dir_all(root.join(p)).unwrap();
         }
-        let mut w = Watch::new(&root.join(".git"), How::Folders, |_| {});
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut w = Watch::new(&root.join(".git"), How::Folders, move |x| drop(tx.send(x)));
         w.roots(std::slice::from_ref(&root));
-        assert!(w.watched.contains(&root.join(".git/refs")) && !w.watched.contains(&root));
+        let count = |w: &Watch| {
+            let s = lock(&w.shared);
+            (s.known.folders.len(), s.known.gits.len())
+        };
+        assert_eq!(count(&w), (0, 3));
         assert!(w.files(&root, ["src/deep/a.py", "src/deep/b.py", "docs/c.md"].into_iter()));
-        for p in ["", "src", "src/deep", "docs"] {
-            assert!(w.watched.contains(&root.join(p)), "{p}");
+        assert_eq!(count(&w), (4, 3));
+        assert!(!w.files(&root, ["src/deep/a.py", "gone/a.py"].into_iter()), "이미 살피는 폴더와 없는 폴더");
+        // 서브모듈 안의 폴더는 그것이 든 워크트리로 알린다
+        std::fs::create_dir_all(root.join("src/kit/in")).unwrap();
+        assert!(w.files(&root.join("src/kit"), ["in/a.py"].into_iter()));
+        let tree = Dirty::Tree(root.clone());
+        let told = |p: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            while rx.try_recv().is_ok() {}
+            w.taken(&tree);
+            std::fs::write(root.join(p), "1").unwrap();
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(tree.clone()), "{p}");
+        };
+        for p in ["a.py", "src/deep/a.py", "src/kit/in/a.py"] {
+            told(p);
         }
-        assert!(!w.files(&root, ["src/deep/a.py"].into_iter()), "이미 살피는 폴더");
         std::fs::remove_dir_all(root.join("docs")).unwrap();
-        w.roots(std::slice::from_ref(&root));
-        assert!(!w.watched.contains(&root.join("docs")) && w.watched.contains(&root.join("src")));
+        within("지워진 폴더를 잊음", || count(&w).0 == 5);
         // 다시 생기면 새로 살핀다
         std::fs::create_dir(root.join("docs")).unwrap();
         assert!(w.files(&root, ["docs/c.md"].into_iter()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missed_notices_read_everything_again() {
+        use rustix::fs::inotify::ReadFlags;
+        let mut s = Shared { roots: [PathBuf::from("/r")].into(), ..Default::default() };
+        let (_, all) = ears::hear(&mut s, -1, ReadFlags::QUEUE_OVERFLOW, "".as_ref());
+        assert_eq!(all, [Dirty::Tree("/r".into()), Dirty::Repo]);
+        // 번호를 모르는 알림은 버린다
+        assert_eq!(ears::hear(&mut s, 7, ReadFlags::MODIFY, "a".as_ref()).1, []);
     }
 
     /// `feat/one`처럼 폴더 안에 있는 브랜치가 바뀐 것도 안다
@@ -352,23 +539,34 @@ mod tests {
         w.taken(&Dirty::Repo);
         std::fs::write(common.join("refs/heads/feat/one"), "1").unwrap();
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(Dirty::Repo));
+        // 나중에 생긴 폴더 안도 같다
+        for p in ["refs/heads/fix/deep", "refs/heads/fix/deep/two"] {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            while rx.try_recv().is_ok() {}
+            w.taken(&Dirty::Repo);
+            let p = common.join(p);
+            if p.ends_with("two") {
+                std::fs::write(p, "2").unwrap()
+            } else {
+                std::fs::create_dir_all(p).unwrap()
+            }
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(Dirty::Repo));
+        }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn opening_a_file_is_not_heard_but_changing_it_is() {
         let d = tempfile::tempdir().unwrap();
-        let f = git::canon(d.path()).join("a.py");
-        std::fs::write(&f, "1").unwrap();
+        let root = git::canon(d.path());
+        std::fs::write(root.join("a.py"), "1").unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut w = notify::RecommendedWatcher::new(tx, config()).unwrap();
-        w.watch(f.parent().unwrap(), RecursiveMode::NonRecursive).unwrap();
-        std::fs::read(&f).unwrap();
-        std::fs::write(&f, "2").unwrap();
-        let wait = std::time::Duration::from_secs(10);
-        let mut heard = vec![];
-        while !heard.iter().any(|k| matches!(k, EventKind::Modify(_))) {
-            heard.push(rx.recv_timeout(wait).unwrap().unwrap().kind);
-        }
-        assert!(!heard.iter().any(|k| matches!(k, EventKind::Access(_))), "{heard:?}");
+        let mut w = Watch::new(&root.join(".git"), How::Folders, move |x| drop(tx.send(x)));
+        w.roots(std::slice::from_ref(&root));
+        w.files(&root, ["a.py"].into_iter());
+        std::fs::read(root.join("a.py")).unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+        std::fs::write(root.join("a.py"), "2").unwrap();
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(Dirty::Tree(root)));
     }
 }

@@ -11,7 +11,6 @@ base64 = "0.22"
 crossterm = "0.29"
 imara-diff = "0.2"
 miniz_oxide = "0.9"
-notify = "9"
 ratatui = "0.30"
 serde_json = "1"
 tree-sitter = "0.27"
@@ -32,7 +31,10 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "fs"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+notify = "9"
 
 [dev-dependencies]
 portable-pty = "0.9.0"

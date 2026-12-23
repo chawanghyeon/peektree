@@ -300,6 +300,7 @@ fn messages_go_away_by_themselves() {
     s.misses("알림");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_new_file_in_a_new_folder_is_seen_when_watching_folder_by_folder() {
     let r = Repo::new();
