@@ -153,7 +153,7 @@ pub enum Act {
     /// Git 트리의 항목이나 접힌 커밋을 펼치고 접는다
     Fold(String),
     Open(Id),
-    /// 전체 파일과 전체 diff의 폴더. 처음에는 접혀 있다
+    /// 전체 파일의 폴더. 처음에는 접혀 있다
     Dir(String),
     /// 바뀐 파일의 폴더. 처음에는 펼쳐져 있다
     Shut(String),

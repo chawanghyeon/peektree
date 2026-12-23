@@ -483,7 +483,6 @@ fn back_returns_across_worktrees_menus_and_places() {
     s.wheel(false, 3, true);
     keep(&s);
     s.click("전체 diff");
-    s.click("▸ many");
     s.wheel(false, 90, true);
     keep(&s);
     s.click("f10.py");
@@ -491,6 +490,7 @@ fn back_returns_across_worktrees_menus_and_places() {
     keep(&s);
     s.click("Git");
     s.click("  bb  ");
+    s.click("▸ many");
     s.click("f05.py");
     s.wheel(false, 9, true);
     keep(&s);
@@ -789,4 +789,23 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     s.click(" main ");
     s.sees("two.py  추가 +1");
     s.misses("in_one");
+}
+
+/// 전체 diff의 폴더는 처음부터 펼쳐져 있고, 접은 것은 다녀와도 접혀 있다
+#[test]
+fn folders_of_the_whole_diff_start_open() {
+    let r = Repo::new();
+    write(&r.root, "a/b/one.py", "x = 1\n");
+    write(&r.root, "a/two.py", "x = 1\n");
+    let mut s = Screen::open(&r.root);
+    s.click("전체 diff");
+    for t in ["▾ a", "▾ b", "one.py", "two.py"] {
+        assert!(s.at(t, true).is_some(), "{t}\n{}", s.text());
+    }
+    s.click("▾ b");
+    assert!(s.at("one.py", true).is_none() && s.at("▸ b", true).is_some(), "{}", s.text());
+    s.click("전체 파일");
+    assert!(s.at("▸ docs", true).is_some(), "전체 파일은 접혀서 시작한다\n{}", s.text());
+    s.click("전체 diff");
+    assert!(s.at("one.py", true).is_none(), "{}", s.text());
 }

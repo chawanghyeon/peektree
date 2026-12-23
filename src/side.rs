@@ -510,7 +510,7 @@ fn all(app: &App, pictures: bool) -> Vec<Item> {
     }
     let f = Folders::<Change> {
         path: |c| &c.path,
-        open: &|d| (app.dirs.contains(d), Act::Dir(d.into())),
+        open: &|d| (!app.shut.contains(d), Act::Shut(d.into())),
         file: &|c, i| changed_file(c, Act::InAll(c.path.clone()), i),
         join: true,
         pictures,
