@@ -432,7 +432,7 @@ fn b20_visiting_git_keeps_the_code_and_the_list() {
 }
 
 #[test]
-fn b22_everything_since_the_base_is_on_one_page() {
+fn b22_everything_since_the_base_is_listed() {
     let r = Repo::new();
     git(&r.root, &["branch", "staging"]);
     commit(&r.root, "main만의 커밋");
@@ -445,17 +445,19 @@ fn b22_everything_since_the_base_is_on_one_page() {
     let mut s = Screen::open(&r.root);
     s.menu("diff");
     // staging이 있으면 staging이 처음 기준이다
-    s.sees("staging에서 갈라진 뒤 바뀐 전부");
     s.sees("3개 파일 +3 -0");
-    for t in ["d = 1", "e = 1", "m = 1"] {
+    // 고르기 전에는 아무 diff도 읽지 않는다
+    s.sees("왼쪽에서 파일을 고르면 여기에 코드가 나옵니다.");
+    for (f, t) in [("done.py", "d = 1"), ("doing.py", "e = 1"), ("only_main.py", "m = 1")] {
+        s.click(f);
         s.sees(t);
     }
     s.click(" main ");
-    s.sees("main에서 갈라진 뒤 바뀐 전부");
     s.sees("2개 파일 +2 -0");
     s.misses("m = 1");
     s.click_right("← 뒤로");
-    s.sees("staging에서 갈라진 뒤 바뀐 전부");
+    s.sees("3개 파일 +3 -0");
+    s.sees("m = 1");
 }
 
 #[test]
@@ -480,8 +482,6 @@ fn back_returns_across_worktrees_menus_and_places() {
     s.wheel(false, 3, true);
     keep(&s);
     s.menu("diff");
-    s.wheel(false, 90, true);
-    keep(&s);
     s.click("f10.py");
     s.wheel(false, 2, true);
     keep(&s);
@@ -499,14 +499,12 @@ fn back_returns_across_worktrees_menus_and_places() {
     // 거꾸로 하나씩 돌아온다. 메뉴만 바꾼 것은 세지 않는다
     s.key(KeyCode::Backspace, NONE);
     s.menu("파일");
-    same(&s, &seen[4]);
+    same(&s, &seen[3]);
     s.key(KeyCode::Backspace, NONE);
     assert_eq!(s.head(), "bb", "{}", s.text());
     s.key(KeyCode::Left, KeyModifiers::ALT);
     assert_eq!(s.head(), "aa", "{}", s.text());
     s.menu("diff");
-    same(&s, &seen[3]);
-    s.click_right("← 뒤로");
     same(&s, &seen[2]);
     s.click_right("← 뒤로");
     same(&s, &seen[1]);
@@ -553,11 +551,6 @@ fn changing_the_base_keeps_the_file() {
     assert!(s.lines()[0].contains("f3.py  추가 +60"), "{}", s.text());
     s.click(" main ");
     assert!(s.lines()[0].contains("f3.py  추가 +60"), "{}", s.text());
-    // 전부 보는 중에도 같다
-    s.menu("diff");
-    assert!(s.lines()[1].contains("f3.py"), "{}", s.text());
-    s.click(" staging ");
-    assert!(s.lines()[1].contains("f3.py"), "{}", s.text());
 }
 
 /// 조금만 넘치는 목록을 내려도 위에 고정한 줄이 모두 남는다
@@ -751,7 +744,7 @@ fn back_retraces_a_random_walk() {
     assert!(!s.app.can_back());
 }
 
-/// 전체 diff에서 파일을 고르면 그 파일의 diff만 나오고, 메뉴를 다시 누르면 전부 나온다
+/// 전체 diff는 고른 파일의 diff만 보여 주고, 메뉴를 바꿔도 읽던 코드는 그대로 있다
 #[test]
 fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     let r = Repo::new();
@@ -762,8 +755,8 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     commit(&r.root, "작업");
     let mut s = Screen::open(&r.root);
     s.menu("diff");
-    s.sees("in_one");
-    s.sees("in_two");
+    s.misses("in_one");
+    s.misses("in_two");
     s.click("two.py");
     s.sees("in_two");
     s.misses("in_one");
@@ -777,12 +770,13 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     s.sees("in_two");
     s.misses("in_one");
     s.menu("Git");
-    s.menu("diff");
-    s.misses("in_one");
-    s.menu("diff");
-    s.sees("바뀐 전부");
-    s.sees("in_one");
     s.sees("in_two");
+    s.menu("파일");
+    s.sees("two.py  추가 +1");
+    assert!(row(&s, "❯").contains("two.py"), "{}", s.text());
+    s.menu("diff");
+    s.sees("in_two");
+    s.misses("in_one");
     // 기준을 바꿔도 고른 파일을 이어서 보여 준다
     git(&r.root, &["branch", "staging"]);
     write(&r.root, "two.py", "in_two = 2\n");

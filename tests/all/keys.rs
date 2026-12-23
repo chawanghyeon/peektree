@@ -181,8 +181,7 @@ fn the_chosen_line_stays_on_screen() {
     let mut s = Screen::sized(&r.root, 160, 20, false);
     s.menu("diff");
     // 기준과 합계 줄이 위에 고정되어 있다
-    // 보고 있는 첫 파일의 다음 파일에서 시작한다
-    for i in 1..60 {
+    for i in 0..60 {
         s.key(KeyCode::Down, NONE);
         assert!(s.picked().contains(&format!("f{i:02}.py")), "{}", s.picked());
     }
@@ -342,16 +341,6 @@ fn the_current_menu_again_folds_the_list() {
     s.menu("미커밋");
     assert_eq!(s.app.shape.width, w);
     assert_eq!(s.app.tab, Tab::Changes);
-    // 전체 diff에서 파일 하나를 보고 있으면 먼저 전부 보여 준다
-    s.menu("diff");
-    s.click("a.py");
-    s.misses("# 고침");
-    s.menu("diff");
-    s.sees("# 고침");
-    assert_eq!(s.app.shape.width, w);
-    s.menu("diff");
-    assert_eq!(s.app.shape.width, 160 - 7 - 1);
-    s.sees("# 고침");
 }
 
 /// 휠 클릭과 오른쪽 클릭은 어디서든 하나 뒤로 간다. 떠 있는 창이 있으면 창만 닫는다

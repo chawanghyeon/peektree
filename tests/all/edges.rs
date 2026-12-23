@@ -214,13 +214,13 @@ fn a_page_of_all_changes_and_the_graph_follow_edits() {
     reread(&mut s);
     s.sees("새 커밋");
     s.menu("diff");
-    s.sees("main에서 갈라진 뒤 바뀐 것이 없습니다.");
+    s.sees("main과 같습니다.");
     write(&r.root, "fresh.py", "x = 1\n");
     reread_tree(&mut s, &r.root);
     s.sees("1개 파일 +1");
-    s.sees("fresh.py");
-    s.sees("x = 1");
     assert_eq!(tip(&s), "에이전트가 방금 이 워크트리를 고쳤습니다");
+    s.click("fresh.py");
+    s.sees("x = 1");
 }
 
 /// 상태에 나오지 않는 파일도 고치면 다시 읽는다
@@ -379,7 +379,7 @@ fn before_anything_is_read_the_keys_already_work() {
     s.draw();
     s.sees("불러오는 중");
     s.settle();
-    s.sees("main에서 갈라진 뒤 바뀐 것이 없습니다.");
+    s.sees("main과 같습니다.");
     // 파일 목록이 오기 전에 연 찾기는 목록이 오면 이어진다
     let mut s = Screen::raw(&r.root, 160, 40, None);
     s.app.start_find();
@@ -407,7 +407,7 @@ fn back_remembers_the_last_200_places() {
 }
 
 #[test]
-fn leaving_the_page_of_all_changes_keeps_the_file() {
+fn leaving_the_whole_diff_keeps_the_file() {
     let r = Repo::new();
     write(&r.root, "a.py", &long(60));
     write(&r.root, "b.py", "b = 1\n");
@@ -423,7 +423,7 @@ fn leaving_the_page_of_all_changes_keeps_the_file() {
     s.sees("a.py  추가 +60");
     s.menu("diff");
     s.key(KeyCode::Char('5'), NONE);
-    s.sees("왼쪽에서 파일을 고르면 여기에 코드가 나옵니다.");
+    s.sees("a.py  추가 +60");
 }
 
 #[test]
@@ -474,6 +474,7 @@ fn definitions_inside_packages_and_the_standard_library() {
     write(&r.root, "ext.py", "from kit import tool\n\ntool()\n");
     let mut s = Screen::open(&r.root);
     s.menu("diff");
+    s.click("ext.py");
     s.jump("tool()");
     s.sees("kit › __init__.py");
     s.sees("외부 패키지");
@@ -486,9 +487,6 @@ fn definitions_inside_packages_and_the_standard_library() {
     s.jump("getcwd()");
     s.sees("Python 표준 라이브러리");
     s.sees("os › __init__.pyi");
-    s.menu("파일");
-    s.menu("diff");
-    s.sees("main에서 갈라진 뒤 바뀐 전부");
 }
 
 #[test]
@@ -574,7 +572,7 @@ fn a_repo_without_a_base_branch_says_so() {
     git(&r.root, &["branch", "-m", "main", "dev"]);
     let mut s = Screen::open(&r.root);
     s.menu("diff");
-    assert_eq!(s.text().matches("기준인 main, staging이 없습니다.").count(), 2, "{}", s.text());
+    assert_eq!(s.text().matches("기준인 main, staging이 없습니다.").count(), 1, "{}", s.text());
     s.key(KeyCode::Char('5'), NONE);
     assert!(s.list()[0].contains("기준인 main, staging이 없습니다."));
 }
@@ -741,7 +739,8 @@ fn renames_are_shown_in_every_menu() {
     s.key(KeyCode::Char('5'), NONE);
     assert!(row(&s, "2개 파일").contains("방금"), "이름을 바꾼 파일은 하나로 센다\n{}", s.text());
     s.menu("diff");
-    s.sees("R  src/app/tool.py  이전 이름 src/app/util.py");
+    s.click("tool.py");
+    s.sees("이전 이름 src/app/util.py");
 }
 
 #[test]
@@ -899,15 +898,16 @@ fn a_branch_page_does_not_claim_uncommitted_changes() {
     git(&r.root, &["update-ref", "refs/remotes/origin/far", "work"]);
     let mut s = Screen::open(&r.root);
     s.menu("diff");
-    s.sees("1개 파일, 커밋하지 않은 변경 포함");
+    s.sees("1개 파일 +");
+    s.click("mine.py");
     s.menu("Git");
     s.click("▸ 커밋 그래프");
     assert_eq!(s.color("origin/far", true).0, theme::REMOTE);
     s.click("  work  ");
     s.menu("diff");
     s.sees("1개 파일");
-    s.misses("커밋하지 않은 변경 포함");
     s.misses("mine.py");
+    s.click("x.py");
     s.sees("x = 1");
 }
 

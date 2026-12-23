@@ -9,7 +9,7 @@ use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, squeeze, width};
 use crate::theme::{self, bold, fg};
-use crate::view::{GUTTER, Mode, Piece, Shape, Slot, View};
+use crate::view::{GUTTER, Mode, Piece, Shape, Slot};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -253,9 +253,7 @@ impl Ui {
 
     /// 메뉴를 고른다. 지금 메뉴를 다시 고르면 목록을 접고, 접혀 있으면 펼친다
     fn choose(&mut self, app: &mut App, t: Tab) {
-        let one = t == Tab::All && !app.view.as_ref().is_some_and(View::all);
-        if t != app.tab || one && !self.shut {
-            // 전체 diff에서 파일 하나를 보고 있으면 먼저 전부 보여 준다
+        if t != app.tab {
             app.set_tab(t);
             self.shut &= t != app.tab;
         } else {

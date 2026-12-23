@@ -558,7 +558,7 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
     s.left_click(after(&s, "x = f()"));
     s.typed("0");
     type Way = (&'static str, fn(&mut Screen));
-    let ways: [Way; 12] = [
+    let ways: [Way; 11] = [
         ("오른쪽 클릭", |s| {
             s.mouse(MouseEventKind::Down(MouseButton::Right), (150, 20), NONE);
             s.settle();
@@ -566,7 +566,6 @@ fn b28_unsaved_letters_are_not_lost_by_leaving() {
         ("다른 파일", |s| s.click("b.py")),
         ("뒤로", |s| s.click_right("뒤로")),
         ("Alt+←", |s| s.key(KeyCode::Left, KeyModifiers::ALT)),
-        ("diff", |s| s.menu("diff")),
         ("정의", |s| s.jump("f()0")),
         ("사용하는 곳", |s| {
             s.jump("f():");
@@ -769,6 +768,7 @@ fn b30_the_present_side_of_a_diff_opens_the_whole_file() {
     assert_eq!(s.caret, None);
     // 전체 diff에서도 같다
     s.menu("diff");
+    s.click("a.py");
     let at = s.at("v2 = 2", false).unwrap();
     s.left_click(at);
     s.sees("고치는 중");
@@ -784,7 +784,7 @@ fn b30_the_present_side_of_a_diff_opens_the_whole_file() {
     }
     save(&mut s);
     s.click_right("뒤로");
-    s.sees("갈라진 뒤 바뀐 전부");
+    s.sees("a.py  추가 +199");
     s.sees("v2 = 22");
 }
 
