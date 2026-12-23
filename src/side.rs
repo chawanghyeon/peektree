@@ -353,8 +353,6 @@ struct Folders<'a, T> {
     /// 펼쳐진 폴더인지와 누르면 할 일
     open: &'a dyn Fn(&str) -> (bool, Act),
     file: &'a dyn Fn(&T, Item) -> Item,
-    /// 파일 없이 이어지는 폴더를 한 줄로 합친다
-    join: bool,
     /// 그림으로 종류를 알린다. 아니면 파일은 색 네모, 폴더는 굵은 이름으로 알린다
     pictures: bool,
 }
@@ -380,14 +378,13 @@ impl<T> Folders<'_, T> {
             let mut end = at + n;
             let len = list[i..].partition_point(|x| (self.path)(x).starts_with(&p[..=end]));
             let inner = &list[i..i + len];
-            if self.join {
-                let last = (self.path)(&inner[len - 1]);
-                while let Some(n) = p[end + 1..].find('/') {
-                    if !last.starts_with(&p[..=end + 1 + n]) {
-                        break;
-                    }
-                    end += 1 + n;
+            // 파일 없이 이어지는 폴더는 한 줄로 합친다
+            let last = (self.path)(&inner[len - 1]);
+            while let Some(n) = p[end + 1..].find('/') {
+                if !last.starts_with(&p[..=end + 1 + n]) {
+                    break;
                 }
+                end += 1 + n;
             }
             let (open, act) = (self.open)(&p[..end]);
             let mut o = Item::new(act)
@@ -440,7 +437,6 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
                 None => i,
             }
         },
-        join: false,
         pictures,
     };
     f.draw(list, 0, 0, &mut out);
@@ -480,7 +476,6 @@ fn all(app: &App, pictures: bool) -> Vec<Item> {
         path: |c| &c.path,
         open: &|d| (!app.shut.contains(d), Act::Shut(d.into())),
         file: &|c, i| changed_file(c, Act::InAll(c.path.clone()), i),
-        join: true,
         pictures,
     };
     f.draw(list, 0, 0, &mut out);
@@ -499,7 +494,6 @@ fn changed(
         path: |c| &c.path,
         open: &|d| (!app.shut.contains(d), Act::Shut(d.into())),
         file: &|c, i| changed_file(c, act(c), i),
-        join: true,
         pictures,
     };
     f.draw(list, 0, depth, out);

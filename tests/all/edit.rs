@@ -335,8 +335,7 @@ fn the_marked_line_goes_away_when_edited() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ src");
-    s.click("▸ app");
+    s.click("▸ src/app");
     s.click("main.py");
     s.jump("named(a)");
     s.sees("1번 줄");

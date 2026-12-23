@@ -146,8 +146,7 @@ fn b07_21_files_open_first_and_unchanged_files_can_be_read() {
     s.click("  a  ");
     assert_eq!(s.app.tab, Tab::Files);
     s.sees("shop › a");
-    s.click("▸ src");
-    s.click("▸ app");
+    s.click("▸ src/app");
     s.click("util.py");
     s.sees("def named(x):");
     s.misses("later.py");
@@ -228,8 +227,7 @@ fn b10_24_names_lead_to_definitions_and_uses_and_back() {
     commit(&r.root, "x");
     let mut s = Screen::open(&r.root);
     s.menu("파일");
-    s.click("▸ src");
-    s.click("▸ app");
+    s.click("▸ src/app");
     s.click("user.py");
     s.wheel(false, 100, true);
     let before = s.lines()[3..].join("\n");
@@ -271,8 +269,7 @@ fn b11_13_packages_come_from_the_main_folder_and_missing_names_are_told() {
     let t = r.tree("a");
     let mut s = Screen::open(&t);
     s.menu("파일");
-    s.click("▸ src");
-    s.click("▸ app");
+    s.click("▸ src/app");
     s.click("ext.py");
     s.jump("tool()");
     s.sees("kit › __init__.py");
@@ -690,8 +687,7 @@ fn back_retraces_a_random_walk() {
         s.click(t);
     }
     s.menu("파일");
-    s.click("▸ src");
-    s.click("▸ app");
+    s.click("▸ src/app");
     s.menu_of("커밋", 1);
     s.click("큰 파일");
     let mut seed: u32 = std::env::var("PEEK_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7);
@@ -720,7 +716,7 @@ fn back_retraces_a_random_walk() {
             }
             // 접고 펼치는 것은 옮겨 간 것이 아니지만, 돌아오면 떠날 때 모양이어야 한다
             1 => {
-                let t = ["▾ src", "▸ src", "▾ app", "▸ app", "▾ stash", "▸ stash"][dice(6)];
+                let t = ["▾ src/app", "▸ src/app", "▾ stash", "▸ stash"][dice(4)];
                 if s.at(t, true).is_some() {
                     s.click(t);
                 }
@@ -801,6 +797,30 @@ fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
     s.click(" main ");
     s.sees("two.py  추가 +1");
     s.misses("in_one");
+}
+
+/// 전체 파일도 하나로만 이어지는 폴더는 한 줄로 합치고, 갈라지는 곳에서 나눈다
+#[test]
+fn folders_that_hold_only_one_folder_share_a_line() {
+    let r = Repo::new();
+    write(&r.root, "one/two/a/x.py", "x = 1\n");
+    write(&r.root, "one/two/b/y.py", "y = 1\n");
+    commit(&r.root, "이어지는 폴더");
+    let mut s = Screen::open(&r.root);
+    s.menu("파일");
+    s.click("▸ one/two");
+    s.sees("▸ a");
+    s.click("▸ b");
+    s.sees("y.py");
+    // 찾아서 간 파일의 폴더도 펼쳐진다
+    s.click("▾ one/two");
+    s.misses("y.py");
+    s.key(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    s.typed("x.py");
+    s.key(KeyCode::Enter, NONE);
+    s.sees("▾ one/two");
+    s.sees("▾ a");
+    assert!(row(&s, "❯").contains("x.py"), "{}", s.text());
 }
 
 /// 전체 diff의 폴더는 처음부터 펼쳐져 있고, 접은 것은 다녀와도 접혀 있다

@@ -12,11 +12,11 @@ use ratatui::style::{Color, Modifier};
 fn without_pictures_colors_tell_the_kinds_apart() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src", "▸ app"] {
+    for t in ["파일", "▸ src/app"] {
         s.click(t);
     }
     assert!(row(&s, "README.md").contains(" ■ README.md"), "{}", s.text());
-    assert!(row(&s, "main.py").contains(" ││■ main.py"), "{}", s.text());
+    assert!(row(&s, "main.py").contains(" │■ main.py"), "{}", s.text());
     let (md, py) = (s.color("■ README.md", true).0, s.color("■ main.py", true).0);
     assert_eq!(md, Color::Rgb(0x42, 0xa5, 0xf5));
     assert_ne!(md, py);

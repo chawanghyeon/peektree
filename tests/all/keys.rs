@@ -456,7 +456,7 @@ fn uses() -> (Repo, Screen) {
     }
     commit(&r.root, "쓰는 곳");
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src", "▸ app", "util.py"] {
+    for t in ["파일", "▸ src/app", "util.py"] {
         s.click(t);
     }
     s.jump("named(x)");

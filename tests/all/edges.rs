@@ -449,7 +449,7 @@ fn trouble_with_ty_is_told_where_you_clicked() {
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
     s.app.find_ty = |_, _| None;
-    for t in ["파일", "▸ src", "▸ app", "main.py"] {
+    for t in ["파일", "▸ src/app", "main.py"] {
         s.click(t);
     }
     s.jump("named(a)");
@@ -496,7 +496,7 @@ fn a_late_definition_does_not_pull_you_back() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src", "▸ app", "main.py"] {
+    for t in ["파일", "▸ src/app", "main.py"] {
         s.click(t);
     }
     let at = s.at("named(a)", false).unwrap();
@@ -513,10 +513,10 @@ fn the_marked_line_follows_edits() {
     need_ty();
     let r = Repo::new();
     let mut s = Screen::open(&r.root);
-    for t in ["파일", "▸ src", "▸ app", "main.py"] {
+    for t in ["파일", "▸ src/app", "main.py"] {
         s.click(t);
     }
-    s.click("▾ src");
+    s.click("▾ src/app");
     s.jump("named(a)");
     s.sees("util.py  1번 줄");
     assert!(s.at("util.py", true).is_some(), "정의가 있는 파일의 폴더가 펼쳐진다");
