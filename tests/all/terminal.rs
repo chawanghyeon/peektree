@@ -121,6 +121,33 @@ fn a_click_works_and_quitting_gives_the_terminal_back() {
     assert!(t.end().success());
 }
 
+/// 코드를 누르고 치면 커서가 보이고 글자가 들어간다. 그동안 q로 끝나지 않는다
+#[test]
+fn typing_goes_into_the_code() {
+    let r = Repo::new();
+    let mut t = Term::open(&r.root);
+    t.wait("Git");
+    t.send("\x1b[<0;11;3M\x1b[<0;11;3m");
+    t.wait("README.md");
+    t.send("\x1b[<0;6;8M\x1b[<0;6;8m");
+    t.wait("# shop");
+    assert!(!t.out.contains("\x1b[?25h"), "고치기 전에는 커서가 없다\n{:?}", t.out);
+    t.send("\x1b[<0;150;4M\x1b[<0;150;4m");
+    t.wait("고치는 중");
+    t.wait_from(0, "\x1b[?25h");
+    t.send("q한");
+    t.wait("q한");
+    t.send("\x1b[200~붙\r임\x1b[201~");
+    t.wait("임");
+    // 커서를 없애면 원래 줄로 돌아온다
+    t.send("\x1b");
+    t.wait("q 끝내기");
+    assert_eq!(std::fs::read_to_string(r.root.join("README.md")).unwrap(), "# shop\n");
+    t.send("q");
+    t.wait("\x1b[?1049l");
+    assert!(t.end().success());
+}
+
 #[test]
 fn edits_and_messages_are_drawn_without_a_key() {
     let r = Repo::new();

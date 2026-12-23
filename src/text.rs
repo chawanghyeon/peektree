@@ -58,6 +58,43 @@ impl Text {
         Self { src, starts, spans: vec![] }
     }
 
+    /// 고칠 때는 마지막 줄바꿈 뒤에도 커서가 설 줄이 있어야 한다
+    pub fn open(mut self) -> Self {
+        let end = self.src.len() as u32;
+        if (self.src.is_empty() || self.src.ends_with('\n')) && self.starts.last() != Some(&end) {
+            self.starts.push(end);
+        }
+        self
+    }
+
+    /// `r`을 `s`로 바꾼다. 색은 새로 입힐 때까지 원래 글자를 따라 옮겨 둔다
+    pub fn splice(&self, r: std::ops::Range<usize>, s: &str) -> Self {
+        let mut t = Self::new([&self.src[..r.start], s, &self.src[r.end..]].concat());
+        let after = r.start + s.len();
+        t.spans = self
+            .spans
+            .iter()
+            .filter_map(|p| {
+                let (a, b) = (p.start as usize, p.end as usize);
+                let start = if a < r.start { a } else { after + a.saturating_sub(r.end) };
+                let end = if b >= r.end { after + (b - r.end) } else { b.min(r.start) };
+                (start < end).then_some(Span { start: start as u32, end: end as u32, tok: p.tok })
+            })
+            .collect();
+        t
+    }
+
+    /// 파일에서 줄바꿈에 쓰는 글자
+    pub fn ending(&self) -> &'static str {
+        let crlf = self.src.find('\n').is_some_and(|i| self.src[..i].ends_with('\r'));
+        if crlf { "\r\n" } else { "\n" }
+    }
+
+    /// 파일의 `at` 위치가 있는 줄
+    pub fn line_of(&self, at: usize) -> usize {
+        self.starts.partition_point(|s| *s as usize <= at).saturating_sub(1)
+    }
+
     /// 글자마다 정한 종류로 색을 입힌다
     pub fn paint(&mut self, toks: &[Tok]) {
         let mut at = 0;
@@ -248,6 +285,38 @@ mod tests {
         assert_eq!(t.word(0, 6), Some(4..9));
         assert_eq!(t.word(0, 2), None);
         assert_eq!(t.word(0, 14), None);
+    }
+
+    /// 고친 자리 앞뒤의 색은 그 글자를 따라가고, 안에 끼어든 글자는 그 색을 잇는다
+    #[test]
+    fn colors_move_with_their_letters() {
+        let mut t = Text::new("ab cd ef".into());
+        let toks = [Tok::Keyword, Tok::Plain, Tok::Number, Tok::Plain, Tok::String];
+        t.paint(&toks.iter().zip([2, 1, 2, 1, 2]).flat_map(|(t, n)| vec![*t; n]).collect::<Vec<_>>());
+        let look = |t: &Text| {
+            let c = |i| match t.tok(i) {
+                Tok::Keyword => 'k',
+                Tok::Number => 'n',
+                Tok::String => 's',
+                _ => '.',
+            };
+            (0..t.src.len()).map(c).collect::<String>()
+        };
+        assert_eq!(look(&t), "kk.nn.ss");
+        for (r, s, src, want) in [
+            (4..4, "XY", "ab cXYd ef", "kk.nnnn.ss"),
+            (3..3, "X", "ab Xcd ef", "kk..nn.ss"),
+            (5..5, "X", "ab cdX ef", "kk.nnn.ss"),
+            (3..5, "", "ab  ef", "kk..ss"),
+            (3..5, "XYZ", "ab XYZ ef", "kk.....ss"),
+            (1..4, "", "ad ef", "kn.ss"),
+            (4..7, "X", "ab cXf", "kk.n.s"),
+            (0..8, "X", "X", "."),
+        ] {
+            let n = t.splice(r.clone(), s);
+            assert_eq!((n.src.as_str(), look(&n).as_str()), (src, want), "{r:?} {s:?}");
+            assert!(n.spans.iter().all(|s| s.start < s.end), "{:?}", n.spans);
+        }
     }
 
     #[test]

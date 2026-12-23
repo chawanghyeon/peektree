@@ -1,8 +1,9 @@
 //! 오른쪽 코드 칸. 파일 하나나 여러 파일의 변경을 이어 붙여 보여 주고, 화면에 들어온 것만 읽는다.
 
 use crate::diff::{Doc, Line, NONE, Row, follow};
+use crate::edit::{Edit, Go};
 use crate::git::{Change, Side};
-use crate::text;
+use crate::text::{self, Text};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -159,6 +160,8 @@ pub struct View {
     pub shape: Shape,
     /// 코드 대신 보여 줄 말
     pub note: Option<String>,
+    /// 고치는 중이면 커서
+    pub edit: Option<Edit>,
 }
 
 #[derive(Clone, Debug)]
@@ -177,7 +180,7 @@ pub struct Load {
 
 impl View {
     pub fn new(id: u64, mode: Mode, shape: Shape) -> Self {
-        Self { id, mode, sections: vec![], top: (0, 0), goto: None, hit: None, shape, note: None }
+        Self { id, mode, sections: vec![], top: (0, 0), goto: None, hit: None, shape, note: None, edit: None }
     }
 
     pub fn hit(mut self, line: u32) -> Self {
@@ -215,6 +218,10 @@ impl View {
 
     /// 보여 줄 파일 목록을 바꾼다. 내용이 그대로인 파일은 다시 읽지 않고, 보던 파일은 그 자리에 둔다.
     pub fn set(&mut self, list: Vec<(String, Option<Change>, (Side, Side))>) {
+        // 고친 글자를 덮어쓰지 않는다
+        if self.dirty() {
+            return;
+        }
         self.note = None;
         let at = self.sections.get(self.top.0).map(|s| s.path.clone());
         let mut old: std::collections::HashMap<String, Section> =
@@ -281,7 +288,7 @@ impl View {
 
     /// 읽은 내용을 넣고, 보던 줄을 같은 자리에 둔다
     pub fn loaded(&mut self, path: &str, want: (Side, Side), r: Result<Doc, String>) {
-        let Some(i) = self.sections.iter().position(|s| s.path == path) else { return };
+        let Some(i) = self.sections.iter().position(|s| s.path == path).filter(|_| !self.dirty()) else { return };
         let mut at = None;
         if i == self.top.0 {
             if matches!(self.sections[i].slot, Slot::Doc(_)) {
@@ -305,6 +312,9 @@ impl View {
                 Line::Old(n) => Line::Old(follow(&old.a, &new.a, n)),
             });
             self.hit = self.hit.map(|n| follow(&old.b, &new.b, n));
+            if let Some(e) = &mut self.edit {
+                e.follow(&new.b, follow(&old.b, &new.b, e.line as u32) as usize);
+            }
             self.land(i, &a);
         }
         self.settle();
@@ -313,8 +323,13 @@ impl View {
     fn put(&mut self, i: usize, want: (Side, Side), r: Result<Doc, String>) {
         let (shape, s) = (self.shape, &mut self.sections[i]);
         s.slot = match r {
+            // 커서가 있으면 고치는 모양을 지킨다
+            Ok(d) if self.edit.is_some() => Slot::Doc(Arc::new(opened(&d.b))),
             Ok(d) => Slot::Doc(Arc::new(d)),
-            Err(e) => Slot::Note(e),
+            Err(e) => {
+                self.edit = None;
+                Slot::Note(e)
+            }
         };
         s.have = Some(want);
         s.loading = None;
@@ -377,6 +392,98 @@ impl View {
         Some(a)
     }
 
+    /// 글자를 고쳤지만 저장하지 않았는지
+    pub fn dirty(&self) -> bool {
+        self.edit.is_some_and(|e| e.dirty)
+    }
+
+    /// 이 파일에 커서를 둔다
+    pub fn edit_at(&mut self, line: usize, at: usize) {
+        let mut e = self.edit.unwrap_or_default();
+        e.seat(line, at);
+        self.edit = Some(e);
+        if let Some(Slot::Doc(d)) = self.sections.first().map(|s| &s.slot) {
+            let d = opened(&d.b);
+            self.write(d);
+        }
+    }
+
+    fn write(&mut self, d: Doc) {
+        let (shape, s) = (self.shape, &mut self.sections[0]);
+        s.slot = Slot::Doc(Arc::new(d));
+        s.starts.clear();
+        s.fit(shape);
+    }
+
+    /// 고치는 코드와 커서, 코드의 폭
+    pub fn editing(&self) -> Option<(&Arc<Text>, Edit, usize)> {
+        let Slot::Doc(d) = &self.sections.first()?.slot else { return None };
+        Some((&d.b, self.edit?, self.shape.text(d)))
+    }
+
+    pub fn go(&mut self, to: Go) {
+        let Some((t, mut e, w)) = self.editing() else { return };
+        e.go(t, w, to);
+        self.edit = Some(e);
+        self.reveal();
+    }
+
+    pub fn insert(&mut self, s: &str) {
+        let Some((t, e, _)) = self.editing().filter(|_| !s.is_empty()) else { return };
+        let s = s.replace('\n', t.ending());
+        let r = e.here(t);
+        self.change(r, &s);
+    }
+
+    /// 커서 앞이나 뒤의 글자를 지운다
+    pub fn erase(&mut self, back: bool) {
+        if let Some(r) = self.editing().and_then(|(t, e, _)| e.erased(t, back)) {
+            self.change(r, "");
+        }
+    }
+
+    fn change(&mut self, r: std::ops::Range<usize>, s: &str) {
+        let Some((t, mut e, _)) = self.editing() else { return };
+        let end = r.start + s.len();
+        let t = t.splice(r, s).open();
+        e.put(&t, end);
+        self.edit = Some(e);
+        // 줄 번호가 달라지므로 이동해 온 줄은 더 표시하지 않는다
+        self.hit = None;
+        self.write(Doc::file(Arc::new(t)));
+        self.reveal();
+    }
+
+    /// 뒤에서 색을 입힌 코드. 그사이 글자가 바뀌었으면 거짓
+    pub fn painted(&mut self, t: Text) -> bool {
+        let Some((now, mut e, _)) = self.editing() else { return true };
+        let same = now.src == t.src;
+        e.painting = false;
+        self.edit = Some(e);
+        if same {
+            self.write(Doc::file(Arc::new(t.open())));
+        }
+        same
+    }
+
+    /// 커서를 없애고 디스크의 내용을 다시 읽게 한다
+    pub fn leave(&mut self) {
+        self.edit = None;
+        for s in &mut self.sections {
+            (s.have, s.loading) = (None, None);
+        }
+    }
+
+    /// 커서가 화면에 들어오게 한다
+    fn reveal(&mut self) {
+        let Some((t, e, w)) = self.editing() else { return };
+        let y = self.sections[0].starts[e.line] + e.place(t, w).0 as u32;
+        let h = (self.shape.height as u32).max(1);
+        self.goto = None;
+        self.top = (0, self.top.1.clamp((y + 1).saturating_sub(h), y));
+        self.clamp();
+    }
+
     pub fn resize(&mut self, shape: Shape) {
         let a = self.anchor();
         self.shape = shape;
@@ -425,7 +532,7 @@ impl View {
         self.top = (0, 0);
     }
 
-    pub fn go(&mut self, path: &str) {
+    pub fn jump(&mut self, path: &str) {
         if let Some(i) = self.sections.iter().position(|s| s.path == path) {
             self.goto = None;
             self.top = (i, 0);
@@ -478,6 +585,10 @@ impl View {
             Some((i, self.piece(i, y - 1)))
         })
     }
+}
+
+fn opened(t: &Text) -> Doc {
+    Doc::file(Arc::new(t.splice(0..0, "").open()))
 }
 
 #[cfg(test)]
@@ -624,7 +735,7 @@ mod tests {
     fn a_file_read_while_scrolling_up_keeps_its_end_on_screen() {
         let mut v = View::new(1, Mode::All, Shape { width: 80, height: 10 });
         v.set((0..20).map(|i| (format!("f{i}"), None, (Side::None, Side::Blob(i.to_string())))).collect());
-        v.go("f10");
+        v.jump("f10");
         v.scroll(-1);
         assert_eq!(v.top.0, 9);
         for l in v.wanted() {
@@ -636,7 +747,7 @@ mod tests {
     #[test]
     fn a_file_name_at_the_top_stays_after_a_resize() {
         let mut v = view(&[5, 50, 50]);
-        v.go("f1");
+        v.jump("f1");
         v.resize(Shape { width: 60, height: 12 });
         assert_eq!(v.top, (1, 0));
         // 높이만 바뀌면 줄을 다시 나누지 않는다

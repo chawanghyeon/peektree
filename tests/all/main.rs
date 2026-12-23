@@ -5,6 +5,7 @@
 mod behaviors;
 mod common;
 mod edges;
+mod edit;
 mod keys;
 mod look;
 mod terminal;

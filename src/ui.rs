@@ -2,6 +2,7 @@
 
 use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, short};
 use crate::diff::{Doc, NONE, Row};
+use crate::edit::Go;
 use crate::git::Kind;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, width};
@@ -20,6 +21,8 @@ struct Span {
     end: u16,
     section: usize,
     line: u32,
+    /// 줄바꿈한 조각의 번호
+    part: u32,
     from: usize,
     to: usize,
 }
@@ -105,9 +108,9 @@ impl Ui {
         self.list(app, buf);
         self.title(app, buf);
         self.code(app, buf);
-        self.foot(buf);
+        self.foot(app, buf);
         self.uses(app, buf);
-        let cursor = self.find(app, buf);
+        let cursor = self.find(app, buf).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
         self.tip(app, buf);
         if self.few_colors {
             theme::reduce(buf);
@@ -448,7 +451,7 @@ impl Ui {
             if let Some((from, to)) = code_line(buf, r, w, t, line, part, look)
                 && new != NONE
             {
-                self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), section, line: new, from, to });
+                self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), section, line: new, part, from, to });
             }
         };
         match d.rows[row] {
@@ -497,6 +500,31 @@ impl Ui {
         None
     }
 
+    /// 누른 곳에서 커서가 설 자리. 글자가 없는 오른쪽을 누르면 줄 끝이다
+    fn seat(&self, app: &App, (x, y): (u16, u16)) -> Option<(u32, usize)> {
+        let s = self.code.iter().find(|s| s.y == y && (s.x - GUTTER..=s.end).contains(&x))?;
+        let Slot::Doc(d) = &app.view.as_ref()?.sections[s.section].slot else { return None };
+        let l = d.b.line(s.line as usize);
+        let (mut at, mut last) = (s.x, s.from);
+        for c in cells(l).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
+            at += c.width as u16;
+            last = c.at;
+            if x < at {
+                return Some((s.line, c.at));
+            }
+        }
+        // 줄바꿈한 조각의 끝은 다음 조각의 처음이므로 마지막 글자에 선다
+        Some((s.line, if s.to == l.len() { s.to } else { last }))
+    }
+
+    /// 터미널 커서를 놓을 칸. 화면 밖에 있으면 없다
+    fn caret(&self, app: &App) -> Option<(u16, u16)> {
+        let (t, e, w) = app.view.as_ref()?.editing()?;
+        let (part, x) = e.place(t, w);
+        let s = self.code.iter().filter(|s| s.line as usize == e.line).find(|s| s.part as usize == part)?;
+        Some((s.x + x as u16, s.y))
+    }
+
     /// Cmd를 누른 채 이름 위에 있으면 밑줄을 긋는다
     fn link(&self, app: &App, buf: &mut Buffer) {
         if !self.held || app.uses.is_some() || app.find.is_some() {
@@ -518,15 +546,17 @@ impl Ui {
         }
     }
 
-    fn foot(&self, buf: &mut Buffer) {
+    fn foot(&self, app: &App, buf: &mut Buffer) {
         let a = buf.area;
         let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
         paint(buf, r, theme::SIDE);
         let key = if self.command.is_some() { "cmd" } else { "ctrl" };
-        let t = format!(
+        let edit = format!("고치는 중 · esc 그만두기 · {key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기");
+        let read = format!(
             "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기 · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
         );
-        put(buf, r.x + 2, r.y, r.right() - 1, &clip(&t, r.width as usize - 4), fg(theme::SOFT));
+        let t = if app.editing() { &edit } else { &read };
+        put(buf, r.x + 2, r.y, r.right() - 1, &clip(t, r.width as usize - 4), fg(theme::SOFT));
     }
 
     fn tip(&mut self, app: &App, buf: &mut Buffer) {
@@ -720,6 +750,8 @@ impl Ui {
                 if let Some(f) = &mut app.find {
                     f.query.extend(s.chars().filter(|c| !c.is_control()));
                     app.search();
+                } else if app.uses.is_none() {
+                    app.typed(&s);
                 }
             }
             Event::Resize(..) => {}
@@ -794,7 +826,11 @@ impl Ui {
                     app.define(s, l, c, at);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some((l, c)) = self.seat(app, at) {
+                    app.edit_at(l, c);
+                }
+            }
         }
     }
 
@@ -839,6 +875,14 @@ impl Ui {
             return;
         }
         let page = self.body.height.saturating_sub(2) as i64;
+        // 고치는 동안에는 ctrl이나 alt와 함께 누른 글자와 ←만 원래 일을 한다
+        let plain = !ctrl && !alt;
+        if app.editing() && (plain || !matches!(k.code, KeyCode::Char(_) | KeyCode::Left)) {
+            if plain {
+                edit_key(app, k.code, page);
+            }
+            return;
+        }
         match k.code {
             KeyCode::Char('p' | 'ㅔ') if ctrl => app.start_find(),
             KeyCode::Char('d' | 'ㅇ') if ctrl => app.scroll(page / 2),
@@ -961,6 +1005,24 @@ impl Ui {
             }
             _ => {}
         }
+    }
+}
+
+fn edit_key(app: &mut App, k: KeyCode, page: i64) {
+    match k {
+        KeyCode::Char(c) => app.typed(c.encode_utf8(&mut [0; 4])),
+        KeyCode::Enter => app.typed("\n"),
+        KeyCode::Backspace | KeyCode::Delete => app.erase(k == KeyCode::Backspace),
+        KeyCode::Left => app.go(Go::Left),
+        KeyCode::Right => app.go(Go::Right),
+        KeyCode::Up => app.go(Go::Rows(-1)),
+        KeyCode::Down => app.go(Go::Rows(1)),
+        KeyCode::PageUp => app.go(Go::Rows(-page)),
+        KeyCode::PageDown => app.go(Go::Rows(page)),
+        KeyCode::Home => app.go(Go::Home),
+        KeyCode::End => app.go(Go::End),
+        KeyCode::Esc => app.stop_editing(),
+        _ => {}
     }
 }
 

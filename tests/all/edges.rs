@@ -333,6 +333,17 @@ fn a_worktree_born_later_is_watched_too() {
     until(&mut s, "새 워크트리의 파일", |s| row(s, "  born ").contains("1개"));
 }
 
+/// 이미 목록에서 빠진 워크트리의 알림이 늦게 와도 아무 일이 없다
+#[test]
+fn a_late_notice_of_a_removed_worktree_is_ignored() {
+    let r = Repo::new();
+    let mut s = Screen::open(&r.root);
+    let seen = s.text();
+    s.app.dirty(Dirty::Tree(r.root.join("wt/gone")));
+    s.settle();
+    assert_eq!(s.text(), seen);
+}
+
 #[test]
 fn losing_the_notices_is_told_once() {
     let r = Repo::new();

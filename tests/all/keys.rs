@@ -300,7 +300,8 @@ fn a_click_on_nothing_changes_nothing() {
     let (_r, mut s) = reading();
     let seen = s.text();
     let blank = (150, 10);
-    s.left_click(blank);
+    // 코드 줄의 오른쪽을 그냥 누르면 커서가 서므로, 코드가 아닌 곳을 누른다
+    s.left_click((150, 1));
     s.mouse(LEFT, blank, CTRL);
     s.settle();
     s.mouse(LEFT, (60, 1), CTRL);

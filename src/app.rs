@@ -1,6 +1,7 @@
 //! 앱의 상태와 동작. 읽는 일은 뒤에서 하고, 끝나면 그 결과를 받아 상태를 바꾼다.
 
 use crate::diff::{Doc, NONE};
+use crate::edit::Go;
 use crate::git::{self, Change, Commit, Kind, RefKind, Refs, Repo, Res, Side, Status, Worktree};
 use crate::lsp::{self, Lsp, Place};
 use crate::pool::Pool;
@@ -1226,7 +1227,7 @@ impl App {
                 if self.view.as_ref().is_some_and(View::all) {
                     self.remember(self.tab);
                     if let Some(v) = &mut self.view {
-                        v.go(&p);
+                        v.jump(&p);
                     }
                     self.fill();
                 } else {
@@ -1379,6 +1380,70 @@ impl App {
             v.resize(s);
         }
         self.fill();
+    }
+
+    // 고치기
+
+    pub fn editing(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.edit.is_some())
+    }
+
+    /// 지금 파일 전체를 보고 있으면 이 자리에 커서를 둔다
+    pub fn edit_at(&mut self, line: u32, at: usize) {
+        let live = self.cur.id.live();
+        if let Some(v) = self.view.as_mut().filter(|v| live && matches!(v.mode, Mode::File(_))) {
+            v.edit_at(line as usize, at);
+            self.cursor = None;
+        }
+    }
+
+    pub fn go(&mut self, to: Go) {
+        if let Some(v) = &mut self.view {
+            v.go(to);
+        }
+    }
+
+    pub fn typed(&mut self, s: &str) {
+        // 터미널은 붙여넣은 글의 줄바꿈을 \r로 보낸다
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        let s: String = s.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+        if let Some(v) = &mut self.view {
+            v.insert(&s);
+        }
+        self.paint();
+    }
+
+    pub fn erase(&mut self, back: bool) {
+        if let Some(v) = &mut self.view {
+            v.erase(back);
+        }
+        self.paint();
+    }
+
+    /// 커서를 없앤다. 저장하지 않은 글자는 버린다
+    pub fn stop_editing(&mut self) {
+        if let Some(v) = &mut self.view {
+            v.leave();
+        }
+        self.sync();
+    }
+
+    /// 고친 코드의 색을 뒤에서 다시 입힌다. 큰 파일에서도 치는 것이 밀리지 않는다
+    fn paint(&mut self) {
+        let Some(v) = &mut self.view else { return };
+        let Some((t, mut e, _)) = v.editing().filter(|x| x.1.dirty && !x.1.painting) else { return };
+        let (id, src, path) = (v.id, t.src.clone(), v.sections[0].path.clone());
+        e.painting = true;
+        v.edit = Some(e);
+        self.job(
+            true,
+            move || syntax::highlight(&path, src),
+            move |app, t| {
+                if app.view.as_mut().filter(|v| v.id == id).is_some_and(|v| !v.painted(t)) {
+                    app.paint();
+                }
+            },
+        );
     }
 
     pub fn scroll(&mut self, by: i64) {

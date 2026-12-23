@@ -112,6 +112,8 @@ pub struct Screen {
     pub ui: Ui,
     pub rx: Receiver<Msg>,
     pub buf: Buffer,
+    /// 터미널 커서가 놓이는 칸
+    pub caret: Option<(u16, u16)>,
 }
 
 impl Screen {
@@ -129,12 +131,12 @@ impl Screen {
     pub fn raw(at: &Path, w: u16, h: u16, how: Option<fn(&Path) -> How>) -> Self {
         let (tx, rx) = channel();
         let app = App::open(at, tx, how).unwrap();
-        Self { app, ui: Ui::default(), rx, buf: Buffer::empty(Rect::new(0, 0, w, h)) }
+        Self { app, ui: Ui::default(), rx, buf: Buffer::empty(Rect::new(0, 0, w, h)), caret: None }
     }
 
     pub fn draw(&mut self) {
         self.buf.reset();
-        self.ui.draw(&mut self.app, &mut self.buf);
+        self.caret = self.ui.draw(&mut self.app, &mut self.buf);
     }
 
     pub fn settle(&mut self) {
