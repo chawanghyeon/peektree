@@ -29,7 +29,8 @@ fn plain(s: &str) -> String {
 
 struct Term {
     child: Box<dyn Child + Send + Sync>,
-    master: Box<dyn MasterPty + Send>,
+    /// 버리면 창이 닫힌다
+    _master: Box<dyn MasterPty + Send>,
     to: Box<dyn Write + Send>,
     from: Receiver<Vec<u8>>,
     /// 지금까지 나온 글자
@@ -61,7 +62,7 @@ impl Term {
                 }
             }
         });
-        Self { child, master: pty.master, to, from: rx, out: String::new(), keys: true }
+        Self { child, _master: pty.master, to, from: rx, out: String::new(), keys: true }
     }
 
     fn send(&mut self, s: &str) {
@@ -71,8 +72,13 @@ impl Term {
     /// 글자가 새로 나올 때까지 기다린다. 물음에는 터미널처럼 답한다
     #[track_caller]
     fn wait(&mut self, t: &str) {
+        self.wait_from(self.out.len(), t);
+    }
+
+    /// `start`번째 글자 뒤에 나올 때까지 기다린다
+    #[track_caller]
+    fn wait_from(&mut self, start: usize, t: &str) {
         let end = Instant::now() + Duration::from_secs(40);
-        let start = self.out.len();
         while !self.out[start..].contains(t) && !plain(&self.out[start..]).contains(&t.replace(' ', "")) {
             assert!(Instant::now() < end, "40초 안에 “{t}”가 나오지 않음\n{:?}", self.out);
             let Ok(b) = self.from.recv_timeout(Duration::from_millis(100)) else { continue };
@@ -124,7 +130,7 @@ fn edits_and_messages_are_drawn_without_a_key() {
     // 찾는 동안에는 커서가 보인다
     t.send("\x10");
     t.wait("찾을 파일 이름을 치세요.");
-    assert!(t.out.contains("\x1b[?25h"), "{:?}", t.out);
+    t.wait_from(0, "\x1b[?25h");
     assert!(cfg!(windows) || t.out.contains("\x1b[>1u"), "키보드 확장을 켜지 않음\n{:?}", t.out);
     t.send("\x1b");
     write(&r.root, "born.py", "a = 1\n");
@@ -164,7 +170,7 @@ fn closing_the_window_ends_the_program() {
         c.arg(&r.root);
         let mut t = Term::start(c);
         t.wait("Git");
-        let Term { mut child, master, mut to, from, .. } = t;
+        let Term { mut child, _master: master, mut to, from, .. } = t;
         // 읽던 쪽이 글자를 하나 더 받고 끝나야 창이 완전히 닫힌다
         drop(from);
         to.write_all(b"\t").unwrap();
