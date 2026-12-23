@@ -470,10 +470,10 @@ fn definitions_inside_packages_and_the_standard_library() {
     s.jump("tool()");
     s.sees("kit › __init__.py");
     s.sees("외부 패키지");
-    // 전체 diff 메뉴에서 정의로 갔다가 목록에서 파일을 누르면 다시 전체 diff가 나온다
+    // 전체 diff 메뉴에서 정의로 갔다가 목록에서 파일을 누르면 그 파일의 diff가 나온다
     let seen = s.app.depth();
     s.click("ext.py");
-    s.sees("main에서 갈라진 뒤 바뀐 전부");
+    s.sees("ext.py  추가 +3");
     s.key(KeyCode::Backspace, NONE);
     assert_eq!(s.app.depth(), seen);
     s.jump("getcwd()");

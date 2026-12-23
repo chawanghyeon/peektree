@@ -553,8 +553,13 @@ fn changing_the_base_keeps_the_file() {
     let mut s = Screen::open(&r.root);
     s.click("전체 diff");
     s.click("f3.py");
-    assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
+    assert!(s.lines()[1].contains("f3.py  추가 +60"), "{}", s.text());
     s.click(" main ");
+    assert!(s.lines()[1].contains("f3.py  추가 +60"), "{}", s.text());
+    // 전부 보는 중에도 같다
+    s.click("전체 diff");
+    assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
+    s.click(" staging ");
     assert!(s.lines()[3].contains("f3.py"), "{}", s.text());
 }
 
@@ -736,4 +741,52 @@ fn back_retraces_a_random_walk() {
         assert_eq!(s.text(), want, "{}번째로 돌아왔을 때", seen.len());
     }
     assert!(!s.app.can_back());
+}
+
+/// 전체 diff에서 파일을 고르면 그 파일의 diff만 나오고, 메뉴를 다시 누르면 전부 나온다
+#[test]
+fn picking_a_file_in_the_whole_diff_shows_only_that_file() {
+    let r = Repo::new();
+    git(&r.root, &["switch", "-qc", "work"]);
+    for n in ["one", "two", "three"] {
+        write(&r.root, &format!("{n}.py"), &format!("in_{n} = 1\n"));
+    }
+    commit(&r.root, "작업");
+    let mut s = Screen::open(&r.root);
+    s.click("전체 diff");
+    s.sees("in_one");
+    s.sees("in_two");
+    s.click("two.py");
+    s.sees("in_two");
+    s.misses("in_one");
+    s.misses("in_three");
+    s.sees("two.py  추가 +1");
+    assert!(row(&s, "❯").contains("two.py"), "{}", s.text());
+    s.click("one.py");
+    s.sees("in_one");
+    s.misses("in_two");
+    s.key(KeyCode::Backspace, NONE);
+    s.sees("in_two");
+    s.misses("in_one");
+    s.click("Git");
+    s.click("전체 diff");
+    s.misses("in_one");
+    s.click("전체 diff");
+    s.sees("바뀐 전부");
+    s.sees("in_one");
+    s.sees("in_two");
+    // 기준을 바꿔도 고른 파일을 이어서 보여 준다
+    git(&r.root, &["branch", "staging"]);
+    write(&r.root, "two.py", "in_two = 2\n");
+    let mut s = Screen::open(&r.root);
+    s.click("전체 diff");
+    s.click(" main ");
+    s.click("one.py");
+    s.sees("in_one");
+    s.click(" staging ");
+    s.sees("이 파일은 staging에서 갈라진 뒤 바뀌지 않았습니다.");
+    s.click("two.py");
+    s.click(" main ");
+    s.sees("two.py  추가 +1");
+    s.misses("in_one");
 }

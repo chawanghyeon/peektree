@@ -28,6 +28,8 @@ pub enum Mode {
     Commit(String, String),
     /// 기준 브랜치에서 갈라진 뒤의 모든 변경
     All,
+    /// 기준 브랜치에서 갈라진 뒤 바뀐 파일 하나
+    Since(String),
 }
 
 /// 다시 찾아갈 자리
@@ -606,14 +608,6 @@ impl View {
         self.top = (0, 0);
     }
 
-    pub fn jump(&mut self, path: &str) {
-        if let Some(i) = self.sections.iter().position(|s| s.path == path) {
-            self.goto = None;
-            self.top = (i, 0);
-            self.clamp();
-        }
-    }
-
     /// 전체 높이와 지금 위치
     pub fn extent(&self) -> (u64, u64) {
         let mut at = self.top.1 as u64;
@@ -809,7 +803,7 @@ mod tests {
     fn a_file_read_while_scrolling_up_keeps_its_end_on_screen() {
         let mut v = View::new(1, Mode::All, Shape { width: 80, height: 10 });
         v.set((0..20).map(|i| (format!("f{i}"), None, (Side::None, Side::Blob(i.to_string())))).collect());
-        v.jump("f10");
+        v.top = (10, 0);
         v.scroll(-1);
         assert_eq!(v.top.0, 9);
         for l in v.wanted() {
@@ -821,7 +815,7 @@ mod tests {
     #[test]
     fn a_file_name_at_the_top_stays_after_a_resize() {
         let mut v = view(&[5, 50, 50]);
-        v.jump("f1");
+        v.top = (1, 0);
         v.resize(Shape { width: 60, height: 12 });
         assert_eq!(v.top, (1, 0));
         // 높이만 바뀌면 줄을 다시 나누지 않는다

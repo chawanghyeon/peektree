@@ -1035,7 +1035,9 @@ impl App {
             self.cursor = None;
             self.reveal = false;
             self.stale = true;
-            if (s.tab == Tab::All || s.mode == Some(Mode::All)) && matches!(self.cur.all, Load::No) {
+            if (s.tab == Tab::All || matches!(s.mode, Some(Mode::All | Mode::Since(_))))
+                && matches!(self.cur.all, Load::No)
+            {
                 self.load_all();
             }
             if let Some(Mode::Commit(h, _)) = &s.mode {
@@ -1165,7 +1167,10 @@ impl App {
 
     pub fn set_tab(&mut self, t: Tab) {
         let all = self.view.as_ref().is_some_and(View::all);
-        if t == self.tab || !self.has(t) || t == Tab::All && !all && self.held() {
+        let since = all || self.view.as_ref().is_some_and(|v| matches!(v.mode, Mode::Since(_)));
+        // 전체 diff에서 고른 파일은 다른 메뉴에 다녀와도 그대로 있고, 전체 diff를 다시 누르면 전부 나온다
+        let whole = t == Tab::All && !all && (t == self.tab || !since);
+        if t == self.tab && !whole || !self.has(t) || whole && self.held() {
             return;
         }
         let was = self.tab;
@@ -1175,14 +1180,14 @@ impl App {
         if t == Tab::Git {
             return;
         }
-        if t == Tab::All && !all {
+        if whole {
             self.remember(was);
             if self.cur.all_of != self.against || !matches!(self.cur.all, Load::Ok(_)) {
                 self.load_all();
             }
             let at = self.path().map(|path| Anchor { path, line: None, part: 0 });
             self.show(Mode::All, at, None);
-        } else if t != Tab::All && all {
+        } else if t != Tab::All && since {
             // 전체 diff에서 읽던 파일을 그 메뉴의 방식으로 이어서 연다
             let p = self.path();
             self.remember(was);
@@ -1202,7 +1207,7 @@ impl App {
     pub fn path(&self) -> Option<String> {
         let v = self.view.as_ref()?;
         match &v.mode {
-            Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) => Some(p.clone()),
+            Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) | Mode::Since(p) => Some(p.clone()),
             Mode::Outside(_) => None,
             Mode::All => v.anchor().map(|a| a.path),
         }
@@ -1241,19 +1246,8 @@ impl App {
             Act::File(p) => self.visit(Mode::File(p)),
             Act::Change(p) => self.visit(Mode::Diff(p)),
             Act::InCommit(h, p) => self.visit(Mode::Commit(h, p)),
-            Act::InAll(_) | Act::Base(_) if self.held() => {}
-            Act::InAll(p) => {
-                if self.view.as_ref().is_some_and(View::all) {
-                    self.remember(self.tab);
-                    if let Some(v) = &mut self.view {
-                        v.jump(&p);
-                    }
-                    self.fill();
-                } else {
-                    self.remember(self.tab);
-                    self.show(Mode::All, Some(Anchor { path: p, line: None, part: 0 }), None);
-                }
-            }
+            Act::InAll(p) => self.visit(Mode::Since(p)),
+            Act::Base(_) if self.held() => {}
             Act::Commit(h) => {
                 if self.commit.as_ref() == Some(&h) {
                     self.commit = None;
@@ -1271,8 +1265,9 @@ impl App {
                 self.load_base();
                 self.load_ahead();
                 // 읽던 파일이 새 기준에서도 바뀐 파일이면 그대로 이어서 보여 준다
-                let at = self.view.as_ref().filter(|v| v.all()).and_then(View::anchor);
-                self.show(Mode::All, at, None);
+                let v = self.view.as_ref().filter(|v| matches!(v.mode, Mode::All | Mode::Since(_)));
+                let (m, at) = v.map_or((Mode::All, None), |v| (v.mode.clone(), v.anchor()));
+                self.show(m, at, None);
             }
         }
     }
@@ -1339,6 +1334,13 @@ impl App {
             Mode::Commit(h, p) => match self.cur.opened.get(h) {
                 Some(Load::Ok(l)) => l.iter().find(|c| c.path == *p).map(|c| vec![one(c)]).ok_or(wait),
                 Some(Load::Err(e)) => Err(e.clone()),
+                _ => Err(wait),
+            },
+            Mode::Since(p) => match &self.cur.all {
+                Load::Ok(l) => l.iter().find(|c| c.path == *p).map(|c| vec![one(c)]).ok_or_else(|| {
+                    format!("이 파일은 {}에서 갈라진 뒤 바뀌지 않았습니다.", self.against.as_deref().unwrap_or("기준"))
+                }),
+                Load::Err(e) => Err(e.clone()),
                 _ => Err(wait),
             },
             Mode::All => match &self.cur.all {
@@ -1429,7 +1431,9 @@ impl App {
         let Some(v) = self.view.as_mut().filter(|_| live) else { return };
         let r = match v.mode {
             Mode::File(_) => v.edit_at(line as usize, at).map(|()| None),
-            Mode::Diff(_) | Mode::All => v.enter(self.seq + 1, section, line as usize, at, y as u32).map(Some),
+            Mode::Diff(_) | Mode::All | Mode::Since(_) => {
+                v.enter(self.seq + 1, section, line as usize, at, y as u32).map(Some)
+            }
             Mode::Outside(_) | Mode::Commit(..) => return,
         };
         match r {
@@ -1731,7 +1735,7 @@ impl App {
             (Act::File(p), Some(Mode::File(q) | Mode::Diff(q))) => p == q,
             // diff를 눌러 그 파일을 고치는 동안에도 목록에서 어느 파일인지 보인다
             (Act::Change(p), Some(Mode::Diff(q) | Mode::File(q))) => p == q,
-            (Act::InAll(p), Some(Mode::All | Mode::File(_))) => self.path().as_ref() == Some(p),
+            (Act::InAll(p), Some(Mode::All | Mode::Since(_) | Mode::File(_))) => self.path().as_ref() == Some(p),
             (Act::InCommit(h, p), Some(Mode::Commit(g, q))) => h == g && p == q,
             _ => false,
         }

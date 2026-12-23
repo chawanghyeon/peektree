@@ -400,7 +400,7 @@ impl Ui {
                 say(format!("  커밋 {}", short(h)), soft);
                 p.clone()
             }
-            Mode::File(p) | Mode::Diff(p) => p.clone(),
+            Mode::File(p) | Mode::Diff(p) | Mode::Since(p) => p.clone(),
         };
         let room = (end.saturating_sub(x)) as usize;
         let need: usize = tail.iter().map(|s| width(&s.text)).sum();
