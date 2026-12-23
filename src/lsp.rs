@@ -47,7 +47,8 @@ impl Lsp {
     pub fn start(ty: &Path, root: &Path, python: Option<&Path>) -> Res<Self> {
         let mut child = Command::new(ty)
             .arg("server")
-            .current_dir(root)
+            // 워크트리에서 켜면 Windows에서 그 폴더를 지울 수 없다. 읽을 폴더는 아래에서 알려 준다
+            .current_dir(std::env::temp_dir())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
