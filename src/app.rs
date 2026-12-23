@@ -143,6 +143,25 @@ pub struct Uses {
     pub at: (u16, u16),
 }
 
+impl Uses {
+    /// 고른 줄을 옮긴다. 파일 이름은 건너뛴다
+    pub fn step(&mut self, by: i64) {
+        let step = by.signum();
+        let mut i = self.pick as i64;
+        for _ in 0..by.abs() {
+            let mut n = i + step;
+            while matches!(self.rows.get(n as usize), Some(UseRow::File(..))) {
+                n += step;
+            }
+            if n < 0 || n as usize >= self.rows.len() {
+                break;
+            }
+            i = n;
+        }
+        self.pick = i as usize;
+    }
+}
+
 pub struct Tip {
     pub text: String,
     /// 누른 자리. 없으면 맨 아래
@@ -1440,12 +1459,22 @@ impl App {
         self.view.as_ref().is_some_and(|v| v.edit.is_some())
     }
 
+    /// 떠 있는 창이 있는지
+    pub fn floating(&self) -> bool {
+        self.find.is_some() || self.uses.is_some()
+    }
+
+    /// 떠 있는 창을 닫는다
+    pub fn dismiss(&mut self) {
+        (self.find, self.uses) = (None, None);
+    }
+
     /// 저장하지 않은 글자가 있으면 멈추고 알린다. 보던 코드를 치우는 일은 모두 먼저 물어본다
     fn held(&mut self) -> bool {
         let yes = self.view.as_ref().is_some_and(View::dirty);
         if yes {
             // 떠 있는 창을 닫아야 저장하거나 버릴 수 있다
-            (self.find, self.uses) = (None, None);
+            self.dismiss();
             self.say("저장하지 않은 수정이 있습니다. Ctrl+S 저장, Esc 두 번 버리기");
         }
         yes
@@ -1631,20 +1660,25 @@ impl App {
     }
 
     fn jump(&mut self, p: &Place) {
-        if self.held() {
-            return;
-        }
-        self.remember(self.tab);
         let m = match p.path.strip_prefix(&self.cur.dir) {
             // 워크트리 안에 있어도 가상환경의 파일은 목록에 없는 외부 파일이다
             Ok(r) if !r.starts_with(".venv") => Mode::File(r.to_string_lossy().replace('\\', "/")),
             _ => Mode::Outside(p.path.clone()),
         };
+        self.open_at(m, p.line);
+    }
+
+    /// 지금 자리를 기억하고, 코드를 열어 이 줄로 간다
+    fn open_at(&mut self, m: Mode, line: u32) {
+        if self.held() {
+            return;
+        }
+        self.remember(self.tab);
         if let (Mode::File(f), Tab::Files) = (&m, self.tab) {
             self.unfold(&f.clone());
             self.stale = true;
         }
-        self.show(m, None, Some(p.line));
+        self.show(m, None, Some(line));
     }
 
     pub fn pick_use(&mut self, i: usize) {
@@ -1652,23 +1686,6 @@ impl App {
         let p = place.clone();
         self.uses = None;
         self.jump(&p);
-    }
-
-    pub fn move_use(&mut self, by: i64) {
-        let Some(u) = &mut self.uses else { return };
-        let step = by.signum();
-        let mut i = u.pick as i64;
-        for _ in 0..by.abs() {
-            let mut n = i + step;
-            while matches!(u.rows.get(n as usize), Some(UseRow::File(..))) {
-                n += step;
-            }
-            if n < 0 || n as usize >= u.rows.len() {
-                break;
-            }
-            i = n;
-        }
-        u.pick = i as usize;
     }
 
     // 파일 찾기

@@ -1,6 +1,6 @@
 //! 화면을 그리고, 클릭과 키를 앱의 동작으로 바꾼다.
 
-use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, short};
+use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, Uses, short};
 use crate::diff::{Doc, NONE, Row};
 use crate::edit::Go;
 use crate::git::Kind;
@@ -14,6 +14,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use std::ops::Range;
 use std::time::Instant;
 
 /// 화면에 그려진 코드 한 조각. 누른 자리의 글자를 찾는 데 쓴다
@@ -26,6 +27,19 @@ struct Span {
     part: u32,
     from: usize,
     to: usize,
+}
+
+impl Span {
+    /// 줄의 `r`에 있는 글자의 모양을 바꾼다
+    fn tint(&self, buf: &mut Buffer, t: &Text, r: &Range<usize>, style: Style) {
+        let mut x = self.x;
+        for c in cells(t.line(self.line as usize)).skip_while(|c| c.at < self.from).take_while(|c| c.at < self.to) {
+            if r.contains(&c.at) {
+                buf.set_style(Rect::new(x, self.y, c.width as u16, 1), style);
+            }
+            x += c.width as u16;
+        }
+    }
 }
 
 /// 그림을 놓을 칸이라는 표시. 다른 것이 덮어 그리면 사라진다
@@ -626,7 +640,7 @@ impl Ui {
 
     /// Cmd를 누른 채 이름 위에 있으면 밑줄을 긋는다
     fn link(&self, app: &App, buf: &mut Buffer) {
-        if !self.held || app.uses.is_some() || app.find.is_some() {
+        if !self.held || app.floating() {
             return;
         }
         let Some(m) = self.mouse else { return };
@@ -634,14 +648,7 @@ impl Ui {
         let Some((d, r)) = app.name_at(line, at) else { return };
         let mine = self.code.iter().find(|s| s.y == m.1 && (s.x..s.end).contains(&m.0)).map(|s| s.x);
         for s in self.code.iter().filter(|s| s.line == line && Some(s.x) == mine) {
-            let mut x = s.x;
-            for c in cells(d.b.line(line as usize)).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
-                if r.contains(&c.at) {
-                    let style = fg(theme::LINK).add_modifier(Modifier::UNDERLINED);
-                    buf.set_style(Rect::new(x, s.y, c.width as u16, 1), style);
-                }
-                x += c.width as u16;
-            }
+            s.tint(buf, &d.b, &r, fg(theme::LINK).add_modifier(Modifier::UNDERLINED));
         }
     }
 
@@ -710,7 +717,6 @@ impl Ui {
     }
 
     fn uses(&mut self, app: &mut App, buf: &mut Buffer) {
-        let mouse = self.mouse;
         let Some(u) = &mut app.uses else { return };
         let a = buf.area;
         let w = 110.min(a.width - 2);
@@ -721,9 +727,14 @@ impl Ui {
         let r = self.window(buf, Rect::new(x, y, w, h));
         let t = format!("{} 사용 {}곳, 파일 {}개", u.word, number(u.count), number(u.files));
         put(buf, r.x + 2, r.y, r.right() - 1, &t, bold(theme::STRONG));
-        let n = r.height.saturating_sub(2) as usize;
-        u.top = u.top.min(u.rows.len().saturating_sub(n));
-        for (i, y) in (u.top..u.rows.len()).zip(r.y + 2..r.bottom()) {
+        self.places(buf, Rect::new(r.x, r.y + 2, r.width, r.height - 2), u);
+    }
+
+    /// 떠 있는 창에 파일별로 줄을 늘어놓는다
+    fn places(&mut self, buf: &mut Buffer, r: Rect, u: &mut Uses) {
+        let mouse = self.mouse;
+        u.top = u.top.min(u.rows.len().saturating_sub(r.height as usize));
+        for (i, y) in (u.top..u.rows.len()).zip(r.top()..r.bottom()) {
             let line = Rect::new(r.x, y, r.width, 1);
             match &u.rows[i] {
                 UseRow::File(p, n) => {
@@ -762,29 +773,24 @@ impl Ui {
                 }
             }
         }
-        let b = Rect::new(r.right() - 1, r.y + 2, 1, r.height - 2);
-        bar(buf, b, u.top as u64, u.rows.len() as u64, theme::SIDE);
+        bar(buf, Rect::new(r.right() - 1, r.y, 1, r.height), u.top as u64, u.rows.len() as u64, theme::SIDE);
+    }
+
+    /// 글자를 치는 줄이 맨 위에 있는 창. 안쪽 자리와 커서가 놓일 칸을 답한다
+    fn panel(&mut self, buf: &mut Buffer, query: &str, hint: &str) -> (Rect, u16) {
+        let a = buf.area;
+        let w = 100.min(a.width - 2);
+        let h = (a.height * 3 / 5).clamp(8, 26).min(a.height - 1);
+        let r = self.window(buf, Rect::new(a.x + (a.width - w) / 2, a.y + (a.height / 12).min(3), w, h));
+        let x = ask(buf, r.x + 1, r.y, r.right() - 1, query, hint);
+        (r, x)
     }
 
     fn find(&mut self, app: &mut App, buf: &mut Buffer) -> Option<(u16, u16)> {
         let mouse = self.mouse;
         let where_ = app.cur.name.clone();
         let f = app.find.as_mut()?;
-        let a = buf.area;
-        let w = 100.min(a.width - 2);
-        let h = (a.height * 3 / 5).clamp(8, 26).min(a.height - 1);
-        let r = self.window(buf, Rect::new(a.x + (a.width - w) / 2, a.y + (a.height / 12).min(3), w, h));
-        let x = put(buf, r.x + 1, r.y, r.right(), "⌕ ", fg(theme::SOFT));
-        let room = (r.right() - 2 - x) as usize;
-        // 긴 이름을 치면 끝이 보이게 한다
-        let mut q = f.query.as_str();
-        while width(q) > room {
-            q = &q[q.chars().next().map_or(0, char::len_utf8)..];
-        }
-        let cursor = put(buf, x, r.y, r.right(), q, fg(theme::STRONG));
-        if f.query.is_empty() {
-            put(buf, x, r.y, r.right(), "파일 이름", fg(theme::SOFT));
-        }
+        let (r, cursor) = self.panel(buf, &f.query, "파일 이름");
         let n = r.height.saturating_sub(4) as usize;
         let max = f.hits.len().saturating_sub(n);
         f.top = f.top.min(max);
@@ -836,7 +842,7 @@ impl Ui {
             if q.is_empty() { " (고친 파일)" } else { "" }
         );
         put(buf, r.x + 2, r.bottom() - 1, r.right() - 1, &t, fg(theme::SOFT));
-        Some((cursor.min(r.right() - 1), r.y))
+        Some((cursor, r.y))
     }
 
     // 입력
@@ -867,7 +873,7 @@ impl Ui {
         let held = m.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
             || self.command.is_some_and(|f| f());
         let changed = std::mem::replace(&mut self.held, held) != held;
-        let popup = app.find.is_some() || app.uses.is_some();
+        let popup = app.floating();
         if app.tab == Tab::Git && self.list.contains(at.into()) && !popup {
             app.hover = Some(Instant::now());
         }
@@ -889,8 +895,8 @@ impl Ui {
     fn back(&mut self, app: &mut App) {
         app.tip = None;
         self.esc = false;
-        if app.find.is_some() || app.uses.is_some() {
-            (app.find, app.uses) = (None, None);
+        if app.floating() {
+            app.dismiss();
         } else {
             app.go_back();
         }
@@ -914,12 +920,12 @@ impl Ui {
         app.tip = None;
         self.esc = false;
         let hot = self.hots.iter().rev().find(|h| h.0.contains(at.into())).map(|h| h.1.clone());
-        if app.find.is_some() || app.uses.is_some() {
+        if app.floating() {
             match hot {
                 Some(Hot::Hit(i)) => app.pick_hit(i),
                 Some(Hot::Use(i)) => app.pick_use(i),
                 _ if self.popup.is_some_and(|p| p.contains(at.into())) => {}
-                _ => (app.find, app.uses) = (None, None),
+                _ => app.dismiss(),
             }
             return;
         }
@@ -1088,9 +1094,9 @@ impl Ui {
     }
 
     fn move_use(&self, app: &mut App, by: i64) {
-        app.move_use(by);
         let n = self.popup.map_or(1, |p| p.height.saturating_sub(4)) as usize;
         let Some(u) = &mut app.uses else { return };
+        u.step(by);
         // 파일의 첫 줄이면 파일 이름도 보이게 한다
         let head = u.pick - usize::from(matches!(u.rows.get(u.pick.wrapping_sub(1)), Some(UseRow::File(..))));
         u.top = if head < u.top { head } else { u.top.max((u.pick + 1).saturating_sub(n)) };
@@ -1114,22 +1120,37 @@ impl Ui {
             KeyCode::PageUp => go(f, -(n as i64)),
             KeyCode::PageDown => go(f, n as i64),
             KeyCode::Char('p' | 'ㅔ') if ctrl => app.find = None,
-            KeyCode::Char('u' | 'ㅕ') if ctrl => {
-                f.query.clear();
-                app.search();
-            }
-            KeyCode::Char(_) if ctrl || k.modifiers.contains(KeyModifiers::ALT) => {}
-            KeyCode::Backspace => {
-                f.query.pop();
-                app.search();
-            }
-            KeyCode::Char(c) => {
-                f.query.push(c);
-                app.search();
-            }
+            _ if type_in(&mut f.query, k, ctrl) => app.search(),
             _ => {}
         }
     }
+}
+
+/// 찾을 글자를 고친다. 글자가 바뀌는 키면 참
+fn type_in(q: &mut String, k: KeyEvent, ctrl: bool) -> bool {
+    match k.code {
+        KeyCode::Char('u' | 'ㅕ') if ctrl => q.clear(),
+        KeyCode::Char(_) if ctrl || k.modifiers.contains(KeyModifiers::ALT) => return false,
+        KeyCode::Backspace => drop(q.pop()),
+        KeyCode::Char(c) => q.push(c),
+        _ => return false,
+    }
+    true
+}
+
+/// 찾을 글자를 치는 줄을 그리고, 커서가 놓일 칸을 답한다
+fn ask(buf: &mut Buffer, x: u16, y: u16, end: u16, query: &str, hint: &str) -> u16 {
+    let x = put(buf, x, y, end, "⌕ ", fg(theme::SOFT));
+    let room = end.saturating_sub(x + 1) as usize;
+    // 긴 글자를 치면 끝이 보이게 한다
+    let mut q = query;
+    while width(q) > room {
+        q = &q[q.chars().next().map_or(0, char::len_utf8)..];
+    }
+    if q.is_empty() {
+        put(buf, x, y, end, hint, fg(theme::SOFT));
+    }
+    put(buf, x, y, end, q, fg(theme::STRONG)).min(end)
 }
 
 fn edit_key(app: &mut App, k: KeyCode, page: i64) {
