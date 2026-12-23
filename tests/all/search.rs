@@ -628,4 +628,17 @@ fn a_vanished_folder_says_why() {
     s.typed("x");
     s.sees("폴더가 없습니다");
     s.misses("그런 글자가 없습니다.");
+    // 읽어 둔 커밋을 보다가 폴더가 사라져도 같다
+    let b = r.tree("bb");
+    write(&b, "one.py", "a = 1\n");
+    commit(&b, "작업");
+    let mut s = Screen::open(&b);
+    s.menu("커밋");
+    s.click("작업");
+    s.click("one.py");
+    std::fs::remove_dir_all(&b).unwrap();
+    ctrl_f(&mut s);
+    ctrl_f(&mut s);
+    s.typed("a");
+    s.sees("폴더가 없습니다");
 }
