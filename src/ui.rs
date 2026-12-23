@@ -36,14 +36,23 @@ impl Span {
         Rect::new(self.x - GUTTER, self.y, w as u16, 1)
     }
 
+    /// 그린 글자의 위치와 화면에서 차지하는 칸
+    fn cells<'a>(&self, t: &'a Text) -> impl Iterator<Item = (usize, Range<u16>)> + use<'a> {
+        let (mut x, from, to) = (self.x, self.from, self.to);
+        let all = cells(t.line(self.line as usize));
+        all.skip_while(move |c| c.at < from).take_while(move |c| c.at < to).map(move |c| {
+            let start = x;
+            x += c.width as u16;
+            (c.at, start..x)
+        })
+    }
+
     /// 줄의 위치마다 `style`이 답하는 모양으로 바꾼다
     fn tint(&self, buf: &mut Buffer, t: &Text, style: impl Fn(usize) -> Option<Style>) {
-        let mut x = self.x;
-        for c in cells(t.line(self.line as usize)).skip_while(|c| c.at < self.from).take_while(|c| c.at < self.to) {
-            if let Some(s) = style(c.at) {
-                buf.set_style(Rect::new(x, self.y, c.width as u16, 1), s);
+        for (at, x) in self.cells(t) {
+            if let Some(s) = style(at) {
+                buf.set_style(Rect::new(x.start, self.y, x.len() as u16, 1), s);
             }
-            x += c.width as u16;
         }
     }
 }
@@ -638,14 +647,7 @@ impl Ui {
     fn code_at(&self, app: &App, (x, y): (u16, u16)) -> Option<(u32, usize)> {
         let s = self.code.iter().find(|s| s.y == y && (s.x..s.end).contains(&x))?;
         let d = app.view.as_ref()?.doc()?;
-        let mut at = s.x;
-        for c in cells(d.b.line(s.line as usize)).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
-            at += c.width as u16;
-            if x < at {
-                return Some((s.line, c.at));
-            }
-        }
-        None
+        s.cells(&d.b).find(|c| c.1.contains(&x)).map(|c| (s.line, c.0))
     }
 
     /// 지금 코드의 조각인지. 나란히 볼 때 왼쪽은 이전 코드다
@@ -678,17 +680,12 @@ impl Ui {
         if !self.now(app, s) {
             return None;
         }
-        let l = d.b.line(s.line as usize);
-        let (mut at, mut last) = (s.x, s.from);
-        for c in cells(l).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
-            at += c.width as u16;
-            last = c.at;
-            if x < at {
-                return Some((s.line, c.at));
-            }
+        if let Some((at, _)) = s.cells(&d.b).find(|c| x < c.1.end) {
+            return Some((s.line, at));
         }
         // 줄바꿈한 조각의 끝은 다음 조각의 처음이므로 마지막 글자에 선다
-        Some((s.line, if s.to == l.len() { s.to } else { last }))
+        let last = || s.cells(&d.b).last().map_or(s.from, |c| c.0);
+        Some((s.line, if s.to == d.b.line(s.line as usize).len() { s.to } else { last() }))
     }
 
     /// 터미널 커서를 놓을 칸. 화면 밖에 있으면 없다
