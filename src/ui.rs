@@ -4,6 +4,8 @@ use crate::app::{Act, App, Hot, Id, Load, Tab, UseRow, short};
 use crate::diff::{Doc, NONE, Row};
 use crate::edit::Go;
 use crate::git::Kind;
+use crate::icons::Icon;
+use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, width};
 use crate::theme::{self, bold, fg};
@@ -27,6 +29,9 @@ struct Span {
     to: usize,
 }
 
+/// 그림을 놓을 칸이라는 표시. 다른 것이 덮어 그리면 사라진다
+const SPOT: &str = "\u{f0000}";
+
 #[derive(Default)]
 pub struct Ui {
     items: Vec<Item>,
@@ -45,6 +50,10 @@ pub struct Ui {
     /// 저장하지 않은 글자를 버릴지 묻는 Esc를 방금 눌렀는지
     esc: bool,
     few_colors: bool,
+    /// 그림을 그릴 수 있는 터미널에만 있다
+    pub pictures: Option<Pictures>,
+    /// 이번 화면에서 그림을 놓을 두 칸의 왼쪽
+    spots: Vec<(u16, u16, Icon)>,
     /// Cmd가 눌렸는지 묻는 방법. 터미널은 Cmd를 알려 주지 않는다
     command: Option<fn() -> bool>,
 }
@@ -91,6 +100,7 @@ impl Ui {
         let a = buf.area;
         self.hots.clear();
         self.code.clear();
+        self.spots.clear();
         self.popup = None;
         paint(buf, a, theme::BG);
         if a.width < 40 || a.height < 8 {
@@ -114,10 +124,26 @@ impl Ui {
         self.uses(app, buf);
         let cursor = self.find(app, buf).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
         self.tip(app, buf);
+        self.pictures(buf);
         if self.few_colors {
             theme::reduce(buf);
         }
         cursor
+    }
+
+    /// 맡아 둔 칸에 그림을 놓는다. 떠 있는 창에 가린 칸은 비운다
+    fn pictures(&mut self, buf: &mut Buffer) {
+        let Some(p) = &mut self.pictures else { return };
+        for &(x, y, icon) in &self.spots {
+            let two = [(x, y), (x + 1, y)];
+            let seen = two.map(|at| buf[at].symbol() == SPOT);
+            for (at, _) in two.iter().zip(seen).filter(|s| s.1) {
+                buf[*at].set_symbol(" ");
+            }
+            if seen == [true, true] {
+                p.put(buf, x, y, icon);
+            }
+        }
     }
 
     fn over(&self, r: Rect) -> bool {
@@ -182,7 +208,7 @@ impl Ui {
     fn list(&mut self, app: &mut App, buf: &mut Buffer) {
         let r = self.list;
         if app.stale || self.wide != r.width {
-            self.items = side::items(app, r.width as usize);
+            self.items = side::items(app, r.width as usize, self.pictures.is_some());
             self.wide = r.width;
             app.stale = false;
         }
@@ -262,6 +288,11 @@ impl Ui {
             let t = if last || s.name { clip(&s.text, room) } else { s.text.clone() };
             let from = x;
             x = put(buf, x, y, stop, &t, style(s));
+            if let Some(i) = s.icon.filter(|_| x >= from + 2) {
+                buf[(from, y)].set_symbol(SPOT);
+                buf[(from + 1, y)].set_symbol(SPOT);
+                self.spots.push((from, y, i));
+            }
             if let Some(a) = &s.act {
                 let hot = Rect::new(from, y, x - from, 1);
                 if self.over(hot) {
@@ -321,7 +352,7 @@ impl Ui {
         let Some(v) = &app.view else { return };
         let soft = fg(theme::SOFT);
         let mut tail: Vec<Seg> = vec![];
-        let mut say = |s: String, st: Style| tail.push(Seg { text: s, style: st, act: None, name: false });
+        let mut say = |s: String, st: Style| tail.push(Seg { text: s, style: st, act: None, name: false, icon: None });
         let change = v.sections.first().and_then(|s| s.change.as_ref()).filter(|_| !v.all());
         if let Some(c) = change {
             let k = match c.kind {

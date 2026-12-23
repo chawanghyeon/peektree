@@ -7,6 +7,7 @@ use crossterm::event::{
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen, SetTitle};
 use crossterm::{cursor, execute, queue};
 use peektree::app::{App, Msg};
+use peektree::picture::{self, Pictures};
 use peektree::{theme, ui, watch};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -67,6 +68,8 @@ fn run(app: App, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
     std::panic::set_hook(on_panic(std::panic::take_hook()));
     terminal::enable_raw_mode()?;
     enter(&mut stdout(), &app.repo.name)?;
+    let few = theme::few_colors(|k| std::env::var(k).ok());
+    let pictures = if few { None } else { Pictures::new(&picture::ask(), picture::window_cell()) };
     if terminal::supports_keyboard_enhancement().unwrap_or(false) {
         execute!(stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
     }
@@ -74,10 +77,8 @@ fn run(app: App, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
     std::thread::spawn(move || listen(&tx, crossterm::event::read));
 
     let mut term = Terminal::new(CrosstermBackend::new(std::io::BufWriter::with_capacity(1 << 16, stdout())))?;
-    let ui = ui::Ui::new(
-        theme::few_colors(|k| std::env::var(k).ok()),
-        cfg!(target_os = "macos").then_some(command_held as fn() -> bool),
-    );
+    let mut ui = ui::Ui::new(few, cfg!(target_os = "macos").then_some(command_held as fn() -> bool));
+    ui.pictures = pictures;
     play(app, ui, &mut term, rx)
 }
 
@@ -95,11 +96,16 @@ fn play(
         if draw || app.stale {
             // 한 번에 바뀌게 해 깜박임을 막는다
             queue!(term.backend_mut(), terminal::BeginSynchronizedUpdate)?;
-            term.draw(|f| {
-                if let Some(at) = ui.draw(&mut app, f.buffer_mut()) {
-                    f.set_cursor_position(at);
-                }
-            })?;
+            term.autoresize()?;
+            if let Some(p) = &mut ui.pictures {
+                p.fit(picture::window_cell());
+            }
+            let at = ui.draw(&mut app, term.get_frame().buffer_mut());
+            // 자리 글자가 나가기 전에 그림이 가 있어야 한다
+            if let Some(p) = &mut ui.pictures {
+                queue!(term.backend_mut(), crossterm::style::Print(p.take()))?;
+            }
+            term.apply_buffer_with_cursor(at.map(Into::into))?;
             queue!(term.backend_mut(), terminal::EndSynchronizedUpdate)?;
             Write::flush(term.backend_mut())?;
         }

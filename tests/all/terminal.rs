@@ -36,6 +36,8 @@ struct Term {
     out: String,
     /// 키보드 확장을 아는 터미널인지
     keys: bool,
+    /// 할 수 있는 일을 묻는 말의 답
+    kinds: &'static str,
 }
 
 impl Term {
@@ -61,7 +63,7 @@ impl Term {
                 }
             }
         });
-        Self { child, _master: pty.master, to, from: rx, out: String::new(), keys: true }
+        Self { child, _master: pty.master, to, from: rx, out: String::new(), keys: true, kinds: "\x1b[?62c" }
     }
 
     fn send(&mut self, s: &str) {
@@ -94,7 +96,7 @@ impl Term {
             let Ok(b) = self.from.recv_timeout(Duration::from_millis(100)) else { continue };
             let s = String::from_utf8_lossy(&b).into_owned();
             // 커서 자리, 키보드 확장, 터미널의 종류
-            for (ask, answer) in [("\x1b[6n", "\x1b[1;1R"), ("\x1b[?u", "\x1b[?0u"), ("\x1b[c", "\x1b[?62c")] {
+            for (ask, answer) in [("\x1b[6n", "\x1b[1;1R"), ("\x1b[?u", "\x1b[?0u"), ("\x1b[c", self.kinds)] {
                 if s.contains(ask) && (self.keys || ask != "\x1b[?u") {
                     self.send(answer);
                 }
@@ -130,6 +132,26 @@ fn a_click_works_and_quitting_gives_the_terminal_back() {
     t.wait("\x1b[?1049l");
     assert!(t.out.contains("\x1b[?1049h"), "다른 화면에서 열지 않음\n{:?}", t.out);
     assert!(t.end().success());
+}
+
+/// sixel을 그린다고 답한 터미널에는 그림을 보낸다
+#[cfg(unix)]
+#[test]
+fn pictures_go_to_a_terminal_that_can_draw_them() {
+    let r = Repo::new();
+    for (kinds, drawn) in [("\x1b[6;30;12t\x1b[?62;4;22c", true), ("\x1b[?62;22c", false)] {
+        let mut t = Term::open(&r.root);
+        t.kinds = kinds;
+        t.wait("Git");
+        t.send("\x1b[<0;11;3M\x1b[<0;11;3m");
+        t.wait("README.md");
+        // 두 칸의 크기에 맞춘다
+        assert_eq!(t.out.contains("\x1bP0;1q\"1;1;24;30"), drawn, "{:?}", t.out);
+        assert_eq!(t.out.contains('■'), !drawn, "{:?}", t.out);
+        t.send("q");
+        t.wait("\x1b[?1049l");
+        assert!(t.end().success());
+    }
 }
 
 /// 코드를 누르고 치면 커서가 보이고 글자가 들어간다. 그동안 q로 끝나지 않는다

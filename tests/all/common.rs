@@ -116,6 +116,11 @@ pub struct Screen {
     pub caret: Option<(u16, u16)>,
 }
 
+/// 칸에 보이는 글자. sixel 그림은 두 칸을 차지하는 빈칸으로 본다
+fn shown(c: &str) -> &str {
+    if c.starts_with('\u{1b}') { "  " } else { c }
+}
+
 impl Screen {
     pub fn open(at: &Path) -> Self {
         Self::sized(at, 160, 40, false)
@@ -160,7 +165,7 @@ impl Screen {
                         skip -= 1;
                         continue;
                     }
-                    let c = self.buf[(x, y)].symbol();
+                    let c = shown(self.buf[(x, y)].symbol());
                     skip = peektree::text::width(c).saturating_sub(1);
                     s += c;
                 }
@@ -194,7 +199,7 @@ impl Screen {
                     skip -= 1;
                     continue;
                 }
-                let c = self.buf[(x, y)].symbol();
+                let c = shown(self.buf[(x, y)].symbol());
                 skip = peektree::text::width(c).saturating_sub(1);
                 for _ in 0..c.len() {
                     cols.push(x);

@@ -3,6 +3,7 @@
 use crate::app::{Act, App, Id, Load, Tab, short};
 use crate::git::{self, Change, Kind, Ref, RefKind};
 use crate::graph::{self, Leaf, Mark, What};
+use crate::icons::{self, Icon};
 use crate::text::{clip, number, width};
 use crate::theme::{self, bold, fg};
 use ratatui::style::{Modifier, Style};
@@ -14,6 +15,8 @@ pub struct Seg {
     pub act: Option<Act>,
     /// 고른 줄에서 밝아지는 이름
     pub name: bool,
+    /// 이 글자의 처음 두 칸에 놓는 그림
+    pub icon: Option<Icon>,
 }
 
 #[derive(Default)]
@@ -29,7 +32,7 @@ pub struct Item {
 }
 
 fn seg(text: impl Into<String>, style: Style) -> Seg {
-    Seg { text: text.into(), style, act: None, name: false }
+    Seg { text: text.into(), style, act: None, name: false, icon: None }
 }
 
 impl Item {
@@ -44,6 +47,11 @@ impl Item {
 
     fn name(mut self, t: impl Into<String>, s: Style) -> Self {
         self.left.push(Seg { name: true, ..seg(t, s) });
+        self
+    }
+
+    fn icon(mut self, i: Icon) -> Self {
+        self.left.push(Seg { icon: Some(i), ..seg("   ", Style::new()) });
         self
     }
 
@@ -112,13 +120,14 @@ pub fn count(c: &Change) -> Vec<Seg> {
     o
 }
 
-pub fn items(app: &App, w: usize) -> Vec<Item> {
+/// `pictures`는 터미널이 그림을 그릴 수 있는지다
+pub fn items(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     match app.tab {
         Tab::Git => Tree { app, now: (app.now)(), out: vec![], w }.draw(),
-        Tab::Files => files(app),
-        Tab::All => all(app),
-        Tab::Changes => changes(app, w),
-        Tab::Commits => commits(app, w),
+        Tab::Files => files(app, pictures),
+        Tab::All => all(app, pictures),
+        Tab::Changes => changes(app, w, pictures),
+        Tab::Commits => commits(app, w, pictures),
     }
 }
 
@@ -375,6 +384,8 @@ struct Folders<'a, T> {
     file: &'a dyn Fn(&T, Item) -> Item,
     /// 파일 없이 이어지는 폴더를 한 줄로 합친다
     join: bool,
+    /// 그림으로 종류를 알린다. 아니면 파일은 색 네모, 폴더는 굵은 이름으로 알린다
+    pictures: bool,
 }
 
 impl<T> Folders<'_, T> {
@@ -384,7 +395,13 @@ impl<T> Folders<'_, T> {
         while i < list.len() {
             let p = (self.path)(&list[i]);
             let Some(n) = p[at..].find('/') else {
-                let base = Item { guides: depth, ..Item::default() }.left(" ".repeat(depth * 2 + 4), Style::new());
+                let base = Item { guides: depth, ..Item::default() };
+                let (gap, icon) = (" ".repeat(depth * 2 + 2), icons::file(p));
+                let base = if self.pictures {
+                    base.left(gap + "  ", Style::new()).icon(icon)
+                } else {
+                    base.left(gap, Style::new()).left("■ ", fg(icon.color()))
+                };
                 out.push((self.file)(&list[i], base));
                 i += 1;
                 continue;
@@ -404,8 +421,12 @@ impl<T> Folders<'_, T> {
             let (open, act) = (self.open)(&p[..end]);
             let mut o = Item::new(act)
                 .left(format!("{}{}", " ".repeat(depth * 2 + 2), if open { "▾ " } else { "▸ " }), fg(theme::INK))
-                .name(&p[at..end], fg(theme::INK))
                 .right(number(len), fg(theme::SOFT));
+            o = if self.pictures {
+                o.icon(icons::folder(&p[..end], open)).name(&p[at..end], fg(theme::INK))
+            } else {
+                o.name(&p[at..end], bold(theme::STRONG))
+            };
             o.guides = depth;
             out.push(o);
             if open {
@@ -427,7 +448,7 @@ fn changed_file(c: &Change, act: Act, mut i: Item) -> Item {
     i.right(format!("  {}", letter(c.kind)), kind_style(Some(c.kind)))
 }
 
-fn files(app: &App) -> Vec<Item> {
+fn files(app: &App, pictures: bool) -> Vec<Item> {
     let list = match &app.cur.files {
         Load::Ok(l) if l.is_empty() => return vec![Item::note("파일이 없습니다.")],
         Load::Ok(l) => l,
@@ -450,12 +471,13 @@ fn files(app: &App) -> Vec<Item> {
             }
         },
         join: false,
+        pictures,
     };
     f.draw(list, 0, 0, &mut out);
     out
 }
 
-fn all(app: &App) -> Vec<Item> {
+fn all(app: &App, pictures: bool) -> Vec<Item> {
     let mut head = Item { pin: true, ..Item::default() }.left("  기준 ", fg(theme::SOFT));
     for b in app.bases() {
         let on = app.against.as_ref() == Some(&b);
@@ -491,22 +513,31 @@ fn all(app: &App) -> Vec<Item> {
         open: &|d| (app.dirs.contains(d), Act::Dir(d.into())),
         file: &|c, i| changed_file(c, Act::InAll(c.path.clone()), i),
         join: true,
+        pictures,
     };
     f.draw(list, 0, 0, &mut out);
     out
 }
 
-fn changed(app: &App, list: &[Change], depth: usize, act: &dyn Fn(&Change) -> Act, out: &mut Vec<Item>) {
+fn changed(
+    app: &App,
+    list: &[Change],
+    depth: usize,
+    pictures: bool,
+    act: &dyn Fn(&Change) -> Act,
+    out: &mut Vec<Item>,
+) {
     let f = Folders::<Change> {
         path: |c| &c.path,
         open: &|d| (!app.shut.contains(d), Act::Shut(d.into())),
         file: &|c, i| changed_file(c, act(c), i),
         join: true,
+        pictures,
     };
     f.draw(list, 0, depth, out);
 }
 
-fn changes(app: &App, w: usize) -> Vec<Item> {
+fn changes(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     let list = match &app.cur.changes {
         Load::Ok(l) => l,
         Load::Err(e) => return vec![Item::note(e)],
@@ -539,7 +570,7 @@ fn changes(app: &App, w: usize) -> Vec<Item> {
             "바뀐 파일이 없습니다."
         }));
     }
-    changed(app, list, 0, &|c| Act::Change(c.path.clone()), &mut out);
+    changed(app, list, 0, pictures, &|c| Act::Change(c.path.clone()), &mut out);
     out
 }
 
@@ -572,7 +603,7 @@ fn title(t: &str, sub: &str, w: usize, style: Style, act: Option<&Act>, out: &mu
     out.push(i.left(format!("  {sub}"), fg(theme::SOFT)));
 }
 
-fn commits(app: &App, w: usize) -> Vec<Item> {
+fn commits(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     let list = match &app.cur.commits {
         Load::Ok(l) => l,
         Load::Err(e) => return vec![Item::note(e)],
@@ -595,7 +626,7 @@ fn commits(app: &App, w: usize) -> Vec<Item> {
             match app.cur.opened.get(&c.hash) {
                 Some(Load::Ok(l)) if l.is_empty() => out.push(Item::note("바뀐 파일이 없습니다.")),
                 Some(Load::Ok(l)) => {
-                    changed(app, l, 1, &|f| Act::InCommit(c.hash.clone(), f.path.clone()), &mut out);
+                    changed(app, l, 1, pictures, &|f| Act::InCommit(c.hash.clone(), f.path.clone()), &mut out);
                 }
                 Some(Load::Err(e)) => out.push(Item::note(e)),
                 _ => out.push(Item::note("불러오는 중")),
