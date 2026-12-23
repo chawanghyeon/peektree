@@ -211,14 +211,9 @@ impl Ui {
     fn head(&mut self, app: &App, buf: &mut Buffer) {
         let (r, y) = (self.side, self.side.y);
         let fr = Rect::new(r.right() - 2, y, 1, 1);
-        let now = match &app.cur.id {
-            Id::Tree(p) if app.trees.iter().any(|t| t.main && t.path == *p) => "메인 폴더",
-            _ => &app.cur.name,
-        };
         let end = fr.x - 1;
-        let x = put(buf, r.x + 1, y, end, &app.repo.name, bold(theme::STRONG));
-        let x = put(buf, x, y, end, " › ", fg(theme::SOFT));
-        put(buf, x, y, end, &clip(now, end.saturating_sub(x) as usize), bold(theme::POINTER));
+        let x = r.x + 1;
+        put(buf, x, y, end, &squeeze(&app.cur.name, end.saturating_sub(x) as usize), bold(theme::POINTER));
         put(buf, fr.x, y, r.right(), "⌕", fg(if self.over(fr) { theme::STRONG } else { theme::SOFT }));
         self.hots.push((fr, Hot::Find));
     }

@@ -181,10 +181,16 @@ impl Screen {
         (0..a.height - 1).map(|y| (x..a.width).map(|x| self.buf[(x, y)].symbol()).collect::<String>()).collect()
     }
 
-    /// 왼쪽 목록의 줄들. 메뉴와 맨 위의 저장소 이름은 뺀다
+    /// 왼쪽 목록의 줄들. 메뉴와 맨 위의 이름은 뺀다
     pub fn list(&self) -> Vec<String> {
         let end = self.buf.area.width - self.app.shape.width - 1;
         (1..self.buf.area.height - 1).map(|y| self.cut(MENU..end, y)).collect()
+    }
+
+    /// 목록 맨 위의 이름. 지금 보고 있는 워크트리나 브랜치다
+    pub fn head(&self) -> String {
+        let end = self.buf.area.width - self.app.shape.width - 1;
+        self.cut(MENU..end, 0).trim_end_matches('⌕').trim().into()
     }
 
     /// 한 줄의 어느 칸부터 어느 칸까지의 글자
@@ -232,7 +238,9 @@ impl Screen {
     pub fn at(&self, t: &str, left: bool) -> Option<(u16, u16)> {
         let split = self.app.shape.width + 1;
         let split = self.buf.area.width - split;
-        for y in 0..self.buf.area.height {
+        // 목록에서는 맨 위의 이름보다 목록의 줄이 먼저다
+        let first = u16::from(left);
+        for y in (first..self.buf.area.height).chain(0..first) {
             let range = if left { 0..split } else { split..self.buf.area.width };
             let mut cols = vec![];
             let mut s = String::new();

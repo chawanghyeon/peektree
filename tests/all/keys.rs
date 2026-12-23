@@ -126,7 +126,7 @@ fn arrows_choose_fold_and_open() {
     assert_eq!(s.text(), seen, "고른 줄이 없으면 아무 일도 하지 않는다");
     s.key(KeyCode::Down, NONE);
     s.key(KeyCode::Enter, NONE);
-    s.sees("shop › aa");
+    assert_eq!(s.head(), "aa", "{}", s.text());
     assert_eq!(s.app.tab, Tab::Files);
 }
 
@@ -324,7 +324,7 @@ fn the_current_menu_again_folds_the_list() {
     s.menu("파일");
     assert_eq!(s.app.shape.width, 160 - 7 - 1);
     s.misses("▾ docs");
-    s.misses("shop ›");
+    s.misses("⌕");
     s.sees("a = 1");
     assert_eq!(s.count("미커밋"), Some(2));
     // 보이지 않는 목록에서는 고르지 않는다

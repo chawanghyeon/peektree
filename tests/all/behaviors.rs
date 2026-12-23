@@ -145,7 +145,7 @@ fn b07_21_files_open_first_and_unchanged_files_can_be_read() {
     let mut s = Screen::open(&r.root);
     s.click("  a  ");
     assert_eq!(s.app.tab, Tab::Files);
-    s.sees("shop › a");
+    assert_eq!(s.head(), "a", "{}", s.text());
     s.click("▸ src/app");
     s.click("util.py");
     s.sees("def named(x):");
@@ -294,7 +294,7 @@ fn b12_removed_lines_and_past_commits_do_not_jump() {
     s.click("▾ 브랜치");
     s.click("커밋 그래프");
     s.click("처음");
-    s.sees("shop › 커밋 ");
+    assert!(s.head().starts_with("커밋 "), "{}", s.text());
     s.click("main.py");
     let seen = s.text();
     s.jump("named");
@@ -332,12 +332,12 @@ fn b14_15_refs_show_counts_distance_and_folder() {
     s.sees("worktree-agent-1");
     s.click("▸ 태그");
     s.click("v1");
-    s.sees("shop › v1");
+    assert_eq!(s.head(), "v1", "{}", s.text());
     s.sees("파일");
     s.menu("Git");
     s.click("▸ 서브모듈");
     s.click("libs/kit");
-    s.sees("shop › libs/kit");
+    assert_eq!(s.head(), "libs/kit", "{}", s.text());
     assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.click("README.md");
     s.sees("# shop");
@@ -390,7 +390,7 @@ fn b17_18_graph_hangs_worktrees_and_folds_long_runs() {
     s.misses("이어지는 3");
     s.click("커밋 5개 펼치기");
     s.click("이어지는 3");
-    s.sees("shop › 커밋 ");
+    assert!(s.head().starts_with("커밋 "), "{}", s.text());
     s.sees("바뀐 파일이 없습니다.");
 }
 
@@ -425,7 +425,7 @@ fn b20_visiting_git_keeps_the_code_and_the_list() {
     s.wheel(false, 5, true);
     let seen = s.text();
     s.menu("Git");
-    s.sees("shop › 메인 폴더");
+    assert_eq!(s.head(), "shop", "{}", s.text());
     s.sees("v16 = 16");
     s.menu("파일");
     assert_eq!(s.text(), seen);
@@ -495,15 +495,15 @@ fn back_returns_across_worktrees_menus_and_places() {
     s.click("▾ 브랜치");
     s.click("▸ 커밋 그래프");
     s.click("처음");
-    s.sees("shop › 커밋 ");
+    assert!(s.head().starts_with("커밋 "), "{}", s.text());
     // 거꾸로 하나씩 돌아온다. 메뉴만 바꾼 것은 세지 않는다
     s.key(KeyCode::Backspace, NONE);
     s.menu("파일");
     same(&s, &seen[4]);
     s.key(KeyCode::Backspace, NONE);
-    s.sees("shop › bb");
+    assert_eq!(s.head(), "bb", "{}", s.text());
     s.key(KeyCode::Left, KeyModifiers::ALT);
-    s.sees("shop › aa");
+    assert_eq!(s.head(), "aa", "{}", s.text());
     s.menu("diff");
     same(&s, &seen[3]);
     s.click_right("← 뒤로");

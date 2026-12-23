@@ -45,7 +45,7 @@ fn a_removed_worktree_is_told_once_and_skipped_by_back() {
     git(&r.root, &["worktree", "remove", "--force", a.to_str().unwrap()]);
     reread(&mut s);
     s.key(KeyCode::Backspace, NONE);
-    s.sees("shop › 메인 폴더");
+    assert_eq!(s.head(), "shop", "{}", s.text());
     assert_eq!(s.app.depth(), 0);
 }
 
@@ -107,7 +107,7 @@ fn back_to_a_commit_of_a_vanished_folder_says_why() {
     s.click("shop  ");
     std::fs::remove_dir_all(&a).unwrap();
     s.key(KeyCode::Backspace, NONE);
-    s.sees("shop › aa");
+    assert_eq!(s.head(), "aa", "{}", s.text());
     assert!(s.lines()[1].contains("폴더가 없습니다"), "{}", s.text());
 }
 
@@ -171,7 +171,7 @@ fn finding_from_a_stash_goes_to_the_last_folder() {
     s.sees("aa의 파일 5개");
     s.typed("util");
     s.key(KeyCode::Enter, NONE);
-    s.sees("shop › aa");
+    assert_eq!(s.head(), "aa", "{}", s.text());
     s.sees("LIMIT = 3");
     for _ in 0..2 {
         s.key(KeyCode::Backspace, NONE);
@@ -247,7 +247,7 @@ fn late_answers_for_another_worktree_are_dropped() {
     s.app.act(Act::Open(Id::Tree(a)));
     s.app.act(Act::Open(Id::Tree(r.root.clone())));
     s.settle();
-    s.sees("shop › 메인 폴더");
+    assert_eq!(s.head(), "shop", "{}", s.text());
     assert_eq!(s.count("미커밋"), Some(0), "{}", s.text());
     s.misses("only_a.py");
 }
