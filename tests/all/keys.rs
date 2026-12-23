@@ -312,6 +312,16 @@ fn a_click_on_nothing_changes_nothing() {
 }
 
 #[test]
+fn a_wide_window_gives_the_room_to_the_code() {
+    let r = Repo::new();
+    let mut s = Screen::open(&r.root);
+    for w in [140, 235, 400] {
+        resize(&mut s, w, 40);
+        assert_eq!(s.app.shape.width, w - 50 - 1);
+    }
+}
+
+#[test]
 fn narrow_windows_keep_working() {
     let r = Repo::new();
     git(&r.root, &["switch", "-qc", "work"]);

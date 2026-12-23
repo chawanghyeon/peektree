@@ -98,7 +98,7 @@ impl Ui {
             return None;
         }
         let w = match a.width {
-            140.. => (a.width as u32 * 32 / 100).clamp(50, 64) as u16,
+            140.. => 50,
             92.. => 46,
             _ => a.width / 2,
         };
