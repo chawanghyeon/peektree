@@ -405,7 +405,9 @@ fn b19_changed_files_fold_by_folder() {
     write(&r.root, "src/app/three.py", "3\n");
     let mut s = Screen::open(&r.root);
     s.menu_of("미커밋", 3);
-    assert!(row(&s, "▾ docs/guide/x").contains('2'));
+    // 폴더 옆에 파일 수를 놓지 않는다
+    let y = s.at("▾ docs/guide/x", true).unwrap().1 as usize;
+    assert_eq!(s.list()[y - 1].trim(), "▾ docs/guide/x");
     s.click("▾ docs/guide/x");
     s.misses("one.md");
     s.click("▸ docs/guide/x");

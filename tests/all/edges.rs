@@ -623,8 +623,8 @@ fn folders_shared_by_only_some_files_split_there() {
     let mut s = Screen::open(&r.root);
     s.menu_of("미커밋", 2);
     s.sees("▾ one/two");
-    s.sees("▾ a ");
-    s.sees("▾ b ");
+    s.sees("▾ a");
+    s.sees("▾ b");
 }
 
 #[test]

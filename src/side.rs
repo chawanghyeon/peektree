@@ -391,8 +391,7 @@ impl<T> Folders<'_, T> {
             }
             let (open, act) = (self.open)(&p[..end]);
             let mut o = Item::new(act)
-                .left(format!("{}{}", " ".repeat(depth * 2 + 2), if open { "▾ " } else { "▸ " }), fg(theme::INK))
-                .right(number(len), fg(theme::SOFT));
+                .left(format!("{}{}", " ".repeat(depth * 2 + 2), if open { "▾ " } else { "▸ " }), fg(theme::INK));
             o = if self.pictures {
                 o.icon(icons::folder(&p[..end], open)).name(&p[at..end], fg(theme::INK))
             } else {
