@@ -145,7 +145,7 @@ impl Watch {
             let ok = e.git(g);
             w.poll |= !ok;
         }
-        w.files(root, all.iter());
+        w.files(root, git::zero(&all));
         Some(w.poll)
     }
 

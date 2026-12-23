@@ -95,6 +95,8 @@ pub struct Target {
     pub all: Load<Vec<Change>>,
     /// `all`을 읽은 기준
     all_of: Option<String>,
+    /// 전체 diff를 보지 않는 동안 바뀌어서, 다시 볼 때 새로 읽어야 하는지
+    all_old: bool,
     pub opened: HashMap<String, Load<Vec<Change>>>,
 }
 
@@ -613,8 +615,8 @@ impl App {
         if listed {
             self.load_files();
         }
-        if changed && !matches!(self.cur.all, Load::No) {
-            self.load_all();
+        if changed {
+            self.renew_all();
         }
     }
 
@@ -959,12 +961,20 @@ impl App {
             self.cur.commits.wait();
             self.fetch(move |d| git::commits(d, &tips, &head), |app, r| app.cur.commits = Load::from(r));
         }
-        if !matches!(self.cur.all, Load::No) || self.tab == Tab::All {
+        self.renew_all();
+    }
+
+    /// 전체 diff를 보고 있으면 바로, 아니면 다시 볼 때 읽는다
+    fn renew_all(&mut self) {
+        if self.tab == Tab::All || self.view.as_ref().is_some_and(|v| matches!(v.mode, Mode::Since(_))) {
             self.load_all();
+        } else {
+            self.cur.all_old = true;
         }
     }
 
     fn load_all(&mut self) {
+        self.cur.all_old = false;
         let base = self.against.clone();
         if self.cur.all_of != base {
             self.cur.all = Load::No;
@@ -1057,7 +1067,9 @@ impl App {
             self.cursor = None;
             self.reveal = false;
             self.stale = true;
-            if (s.tab == Tab::All || matches!(s.mode, Some(Mode::Since(_)))) && matches!(self.cur.all, Load::No) {
+            if (s.tab == Tab::All || matches!(s.mode, Some(Mode::Since(_))))
+                && (self.cur.all_old || matches!(self.cur.all, Load::No))
+            {
                 self.load_all();
             }
             if let Some(Mode::Commit(h, _)) = &s.mode {
@@ -1193,7 +1205,8 @@ impl App {
         self.tab = t;
         self.cursor = None;
         self.stale = true;
-        if t == Tab::All && (self.cur.all_of != self.against || !matches!(self.cur.all, Load::Ok(_))) {
+        let cur = &self.cur;
+        if t == Tab::All && (cur.all_old || cur.all_of != self.against || !matches!(cur.all, Load::Ok(_))) {
             self.load_all();
         }
     }
@@ -1752,6 +1765,7 @@ impl Target {
             commits: Load::No,
             all: Load::No,
             all_of: None,
+            all_old: false,
             opened: HashMap::new(),
         }
     }

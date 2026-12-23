@@ -284,6 +284,30 @@ fn the_file_list_from_the_status_is_the_same_as_a_full_search() {
     }
 }
 
+/// 전체 diff를 보지 않는 동안 바뀐 것도 다시 보면 나온다
+#[test]
+fn the_whole_diff_is_fresh_when_opened_again() {
+    let r = Repo::new();
+    write(&r.root, "a.py", "a = 1\n");
+    let mut s = Screen::open(&r.root);
+    s.menu("diff");
+    s.click("a.py");
+    s.menu("파일");
+    s.click("README.md");
+    write(&r.root, "b.py", "b = 1\n");
+    write(&r.root, "a.py", "a = 2\n");
+    reread_tree(&mut s, &r.root);
+    // 뒤로 가면 고른 파일의 새 diff가, 메뉴를 열면 새 목록이 나온다
+    s.key(KeyCode::Backspace, NONE);
+    s.sees("a = 2");
+    s.click("README.md");
+    write(&r.root, "c.py", "c = 1\n");
+    reread_tree(&mut s, &r.root);
+    s.menu("diff");
+    s.sees("3개 파일 +3");
+    s.sees("c.py");
+}
+
 /// 고친 파일이 이미 있어도 새 파일과 지운 파일이 전체 파일 목록에 바로 나온다
 #[test]
 fn the_file_list_follows_new_and_deleted_files() {

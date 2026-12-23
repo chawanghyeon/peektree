@@ -65,7 +65,7 @@ pub fn line(dir: &Path, args: &[&str]) -> Res<String> {
 }
 
 /// NUL로 끝나는 항목들
-fn zero(s: &str) -> impl Iterator<Item = &str> {
+pub fn zero(s: &str) -> impl Iterator<Item = &str> {
     s.split('\0').filter(|x| !x.is_empty())
 }
 
@@ -592,9 +592,9 @@ impl<'a> FromIterator<&'a str> for Paths {
     }
 }
 
-/// git이 관리하는 파일. 폴더를 뒤지지 않아 `files`보다 열 배쯤 빠르다
-pub fn tracked(dir: &Path) -> Res<Paths> {
-    Ok(zero(&text(run(dir, &["ls-files", "-z", "--cached"])?)).collect())
+/// git이 관리하는 파일을 `zero`로 읽을 글자로 답한다. 폴더를 뒤지지 않아 `files`보다 열 배쯤 빠르다
+pub fn tracked(dir: &Path) -> Res<String> {
+    Ok(text(run(dir, &["ls-files", "-z", "--cached"])?))
 }
 
 /// 읽을 수 있는 모든 파일을 이미 읽은 상태로 알아낸다. 폴더를 뒤지지 않아 `files`보다 열 배쯤 빠르다
@@ -602,7 +602,7 @@ pub fn listed(dir: &Path, s: &Status) -> Res<Paths> {
     let known = tracked(dir)?;
     let gone: HashSet<&str> = s.gone.iter().map(String::as_str).collect();
     let new = s.files.iter().filter(|c| c.kind != Kind::Deleted).map(|c| c.path.as_str());
-    Ok(sorted(known.iter().filter(|p| !gone.contains(p)).chain(new).collect()))
+    Ok(sorted(zero(&known).filter(|p| !gone.contains(p)).chain(new).collect()))
 }
 
 fn sorted(mut list: Vec<&str>) -> Paths {
