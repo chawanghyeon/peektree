@@ -901,3 +901,17 @@ fn a_branch_page_does_not_claim_uncommitted_changes() {
     s.misses("mine.py");
     s.sees("x = 1");
 }
+
+/// git에 올린 뒤 폴더에서만 되돌린 파일은 상태에는 나오지만 줄 수가 없다
+#[test]
+fn a_change_only_in_the_index_has_no_line_count() {
+    let r = Repo::new();
+    write(&r.root, "README.md", "# 올림\n");
+    git(&r.root, &["add", "README.md"]);
+    write(&r.root, "README.md", "# shop\n");
+    let mut s = Screen::open(&r.root);
+    s.click("미커밋 1");
+    assert!(!row(&s, "README.md").contains('+'));
+    s.click("README.md");
+    s.sees("내용은 같고, 실행 권한이나 git에 올린 상태만 바뀌었습니다.");
+}

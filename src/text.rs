@@ -90,6 +90,11 @@ impl Text {
         if crlf { "\r\n" } else { "\n" }
     }
 
+    /// 들여쓰기에 쓰는 글자. 탭으로 들여쓴 줄이 있으면 탭이다
+    pub fn indent(&self) -> &'static str {
+        if self.src.starts_with('\t') || self.src.contains("\n\t") { "\t" } else { "    " }
+    }
+
     /// 파일의 `at` 위치가 있는 줄
     pub fn line_of(&self, at: usize) -> usize {
         self.starts.partition_point(|s| *s as usize <= at).saturating_sub(1)

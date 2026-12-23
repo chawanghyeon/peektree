@@ -30,12 +30,16 @@ pub struct Doc {
     pub b: Arc<Text>,
     pub rows: Vec<Row>,
     pub diff: bool,
+    /// 파일 맨 앞에 BOM이 있는지. 글자에서는 뗐으므로 저장할 때 도로 붙인다
+    pub mark: bool,
+    /// 고칠 수 없으면 그 이유
+    pub lock: Option<&'static str>,
 }
 
 impl Doc {
     pub fn file(t: Arc<Text>) -> Self {
         let rows = (0..t.len() as u32).map(Row::Line).collect();
-        Self { a: Arc::default(), b: t, rows, diff: false }
+        Self { b: t, rows, ..Self::default() }
     }
 
     /// 달라진 줄이 없으면 빈 줄 목록이다
@@ -68,7 +72,7 @@ impl Doc {
         if !hunks.is_empty() {
             rows.extend((0..CONTEXT.min(a.len() as u32 - x)).map(|k| Row::Same(x + k, y + k)));
         }
-        Self { a, b, rows, diff: true }
+        Self { a, b, rows, diff: true, ..Self::default() }
     }
 
     /// 줄 번호가 있는 화면 줄. 접혀 있으면 바로 다음 줄

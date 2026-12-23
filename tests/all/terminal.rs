@@ -151,11 +151,21 @@ fn typing_goes_into_the_code() {
     // Windows의 터미널은 붙여넣은 글을 키로 친 것처럼 보낸다
     t.send(if cfg!(windows) { "붙\r임" } else { "\x1b[200~붙\r임\x1b[201~" });
     t.wait("임");
-    // 커서를 없애면 원래 줄로 돌아온다
+    // 저장한 뒤에 더 친 글자는 버릴 수 있다
+    t.send("\x13");
+    t.wait("저장했습니다");
+    let saved = std::fs::read_to_string(r.root.join("README.md")).unwrap();
+    assert_eq!(saved, "# shopq한붙\n임\n");
+    t.send("버림");
+    t.wait("버림");
+    t.send("\x03");
+    t.wait("저장하지 않은 수정이 있습니다");
+    t.send("\x1b");
+    t.wait("Esc를 한 번 더");
     t.send("\x1b");
     t.wait("q 끝내기");
     t.caret(false);
-    assert_eq!(std::fs::read_to_string(r.root.join("README.md")).unwrap(), "# shop\n");
+    assert_eq!(std::fs::read_to_string(r.root.join("README.md")).unwrap(), saved);
     t.send("q");
     t.wait("\x1b[?1049l");
     assert!(t.end().success());

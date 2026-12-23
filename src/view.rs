@@ -2,9 +2,10 @@
 
 use crate::diff::{Doc, Line, NONE, Row, follow};
 use crate::edit::{Edit, Go};
-use crate::git::{Change, Side};
+use crate::git::{self, Change, Side};
+use crate::store::{self, Seen};
 use crate::text::{self, Text};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// 줄 번호와 더하기 빼기 표시가 차지하는 칸
@@ -162,6 +163,9 @@ pub struct View {
     pub note: Option<String>,
     /// 고치는 중이면 커서
     pub edit: Option<Edit>,
+    /// 고치기 전이나 마지막으로 저장한 내용
+    base: Option<Arc<Doc>>,
+    seen: Seen,
 }
 
 #[derive(Clone, Debug)]
@@ -180,7 +184,19 @@ pub struct Load {
 
 impl View {
     pub fn new(id: u64, mode: Mode, shape: Shape) -> Self {
-        Self { id, mode, sections: vec![], top: (0, 0), goto: None, hit: None, shape, note: None, edit: None }
+        Self {
+            id,
+            mode,
+            sections: vec![],
+            top: (0, 0),
+            goto: None,
+            hit: None,
+            shape,
+            note: None,
+            edit: None,
+            base: None,
+            seen: None,
+        }
     }
 
     pub fn hit(mut self, line: u32) -> Self {
@@ -289,6 +305,10 @@ impl View {
     /// 읽은 내용을 넣고, 보던 줄을 같은 자리에 둔다
     pub fn loaded(&mut self, path: &str, want: (Side, Side), r: Result<Doc, String>) {
         let Some(i) = self.sections.iter().position(|s| s.path == path).filter(|_| !self.dirty()) else { return };
+        // 고치는 중에는 저장하기 전에 읽기 시작한 옛 내용이 늦게 올 수 있다
+        if self.edit.is_some() && self.sections[i].want.as_ref() != Some(&want) {
+            return;
+        }
         let mut at = None;
         if i == self.top.0 {
             if matches!(self.sections[i].slot, Slot::Doc(_)) {
@@ -321,15 +341,19 @@ impl View {
     }
 
     fn put(&mut self, i: usize, want: (Side, Side), r: Result<Doc, String>) {
+        if !matches!(&r, Ok(d) if d.lock.is_none()) {
+            self.edit = None;
+        }
         let (shape, s) = (self.shape, &mut self.sections[i]);
-        s.slot = match r {
+        s.slot = match r.map(Arc::new) {
             // 커서가 있으면 고치는 모양을 지킨다
-            Ok(d) if self.edit.is_some() => Slot::Doc(Arc::new(opened(&d.b))),
-            Ok(d) => Slot::Doc(Arc::new(d)),
-            Err(e) => {
-                self.edit = None;
-                Slot::Note(e)
+            Ok(d) if self.edit.is_some() => {
+                let now = opened(&d.b);
+                self.base = Some(d);
+                Slot::Doc(now)
             }
+            Ok(d) => Slot::Doc(d),
+            Err(e) => Slot::Note(e),
         };
         s.have = Some(want);
         s.loading = None;
@@ -397,20 +421,42 @@ impl View {
         self.edit.is_some_and(|e| e.dirty)
     }
 
-    /// 이 파일에 커서를 둔다
-    pub fn edit_at(&mut self, line: usize, at: usize) {
+    /// 이 파일에 커서를 둔다. 고칠 수 없는 파일이면 그 이유
+    pub fn edit_at(&mut self, line: usize, at: usize) -> Result<(), &'static str> {
+        if let (None, Slot::Doc(d)) = (self.edit, &self.sections[0].slot) {
+            if let Some(why) = d.lock {
+                return Err(why);
+            }
+            let (now, was) = (opened(&d.b), d.clone());
+            self.base = Some(was);
+            self.write(now);
+        }
         let mut e = self.edit.unwrap_or_default();
         e.seat(line, at);
         self.edit = Some(e);
-        if let Some(Slot::Doc(d)) = self.sections.first().map(|s| &s.slot) {
-            let d = opened(&d.b);
-            self.write(d);
-        }
+        Ok(())
     }
 
-    fn write(&mut self, d: Doc) {
+    /// diff에 보이는 지금 코드를 파일 전체로 열고 커서를 둔다. 누른 줄은 화면의 `y`번째에 그대로 있다
+    pub fn enter(&self, id: u64, i: usize, line: usize, at: usize, y: u32) -> Result<Self, &'static str> {
+        let s = &self.sections[i];
+        let mut v = Self::new(id, Mode::File(s.path.clone()), self.shape);
+        let mut new = Section { path: s.path.clone(), ..Section::default() };
+        if let Slot::Doc(d) = &s.slot {
+            new.slot = Slot::Doc(Arc::new(Doc { mark: d.mark, lock: d.lock, ..Doc::file(d.b.clone()) }));
+        }
+        // 이미 읽은 내용이라 다시 읽지 않는다
+        new.have = s.have.clone().map(|h| (Side::None, h.1));
+        v.sections.push(new);
+        v.edit_at(line, at)?;
+        v.top.1 = v.caret().unwrap_or(0).saturating_sub(y);
+        v.clamp();
+        Ok(v)
+    }
+
+    fn write(&mut self, d: Arc<Doc>) {
         let (shape, s) = (self.shape, &mut self.sections[0]);
-        s.slot = Slot::Doc(Arc::new(d));
+        s.slot = Slot::Doc(d);
         s.starts.clear();
         s.fit(shape);
     }
@@ -428,6 +474,7 @@ impl View {
         self.reveal();
     }
 
+    /// 커서 자리에 글자를 넣는다
     pub fn insert(&mut self, s: &str) {
         let Some((t, e, _)) = self.editing().filter(|_| !s.is_empty()) else { return };
         let s = s.replace('\n', t.ending());
@@ -447,10 +494,14 @@ impl View {
         let end = r.start + s.len();
         let t = t.splice(r, s).open();
         e.put(&t, end);
+        e.dirty = self.base.as_ref().is_none_or(|b| b.b.src != t.src);
+        e.stale = true;
         self.edit = Some(e);
+        // 글자를 더 고쳤으면 덮어쓸지 다시 묻는다
+        self.seen = None;
         // 줄 번호가 달라지므로 이동해 온 줄은 더 표시하지 않는다
         self.hit = None;
-        self.write(Doc::file(Arc::new(t)));
+        self.write(Arc::new(Doc::file(Arc::new(t))));
         self.reveal();
     }
 
@@ -458,26 +509,49 @@ impl View {
     pub fn painted(&mut self, t: Text) -> bool {
         let Some((now, mut e, _)) = self.editing() else { return true };
         let same = now.src == t.src;
-        e.painting = false;
+        (e.painting, e.stale) = (false, !same);
         self.edit = Some(e);
         if same {
-            self.write(Doc::file(Arc::new(t.open())));
+            self.write(Arc::new(Doc::file(Arc::new(t.open()))));
         }
         same
     }
 
-    /// 커서를 없애고 디스크의 내용을 다시 읽게 한다
+    /// 커서를 없애고 디스크의 내용을 다시 읽게 한다. 저장하지 않은 글자는 버린다
     pub fn leave(&mut self) {
-        self.edit = None;
-        for s in &mut self.sections {
-            (s.have, s.loading) = (None, None);
-        }
+        (self.edit, self.seen) = (None, None);
+        let Some(b) = self.base.take() else { return };
+        self.write(b);
+        (self.sections[0].have, self.sections[0].loading) = (None, None);
+        self.clamp();
+    }
+
+    /// 고친 글자를 `dir`의 파일에 쓴다
+    pub fn save(&mut self, dir: &Path) -> Result<(), String> {
+        let (Some((now, mut e, _)), Some(base)) = (self.editing(), &self.base) else { return Ok(()) };
+        let mark = if base.mark { store::MARK } else { "" };
+        let bytes = |t: &Text| [mark, &t.src].concat().into_bytes();
+        let (path, new) = (self.sections[0].path.clone(), bytes(now));
+        let was = Doc { mark: base.mark, ..Doc::file(Arc::new(now.splice(0..0, ""))) };
+        store::save(&dir.join(&path), &bytes(&base.b), &new, &mut self.seen)?;
+        e.dirty = false;
+        (self.edit, self.base, self.seen) = (Some(e), Some(Arc::new(was)), None);
+        // 방금 쓴 내용이므로 다시 읽지 않는다
+        let side = Some((Side::None, git::disk(dir, &path)));
+        let s = &mut self.sections[0];
+        (s.want, s.have, s.loading) = (side.clone(), side, None);
+        Ok(())
+    }
+
+    /// 커서가 있는 줄의 높이
+    fn caret(&self) -> Option<u32> {
+        let (t, e, w) = self.editing()?;
+        Some(self.sections[0].starts[e.line] + e.place(t, w).0 as u32)
     }
 
     /// 커서가 화면에 들어오게 한다
     fn reveal(&mut self) {
-        let Some((t, e, w)) = self.editing() else { return };
-        let y = self.sections[0].starts[e.line] + e.place(t, w).0 as u32;
+        let Some(y) = self.caret() else { return };
         let h = (self.shape.height as u32).max(1);
         self.goto = None;
         self.top = (0, self.top.1.clamp((y + 1).saturating_sub(h), y));
@@ -587,8 +661,8 @@ impl View {
     }
 }
 
-fn opened(t: &Text) -> Doc {
-    Doc::file(Arc::new(t.splice(0..0, "").open()))
+fn opened(t: &Text) -> Arc<Doc> {
+    Arc::new(Doc::file(Arc::new(t.splice(0..0, "").open())))
 }
 
 #[cfg(test)]
@@ -771,5 +845,30 @@ mod tests {
         v.set(vec![("a".into(), None, key(2))]);
         v.loaded("a", key(2), Ok(Doc::diff(old, t(format!("new\nnew\n{}", n(0..10))))));
         assert_eq!(v.anchor(), Some(at));
+    }
+
+    /// 저장하기 전에 읽기 시작한 옛 내용이 저장한 뒤에 와도 화면을 되돌리지 않는다
+    #[test]
+    fn a_late_read_does_not_undo_a_save() {
+        let d = tempfile::tempdir().unwrap();
+        let t = |s: &str| Ok(Doc::file(Arc::new(Text::new(s.into()))));
+        std::fs::write(d.path().join("a"), "old\n").unwrap();
+        let was = (Side::None, git::disk(d.path(), "a"));
+        let mut v = View::new(1, Mode::File("a".into()), Shape { width: 80, height: 10 });
+        v.set(vec![("a".into(), None, was.clone())]);
+        v.wanted();
+        v.loaded("a", was.clone(), t("old\n"));
+        v.edit_at(0, 3).unwrap();
+        v.insert("er");
+        v.save(d.path()).unwrap();
+        v.loaded("a", was, t("old\n"));
+        assert_eq!(v.editing().unwrap().0.src, "older\n");
+        assert!(v.wanted().is_empty(), "방금 쓴 내용은 다시 읽지 않는다");
+        // 그 뒤에 바뀐 내용은 받는다
+        let next = (Side::None, Side::Disk { time: 9, len: 9 });
+        v.set(vec![("a".into(), None, next.clone())]);
+        assert_eq!(v.wanted().len(), 1);
+        v.loaded("a", next, t("oldest\n"));
+        assert_eq!(v.editing().unwrap().0.src, "oldest\n");
     }
 }

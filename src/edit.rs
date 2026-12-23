@@ -11,8 +11,10 @@ pub struct Edit {
     pub at: usize,
     /// 위아래로 옮기는 동안 지키는 칸
     goal: Option<usize>,
-    /// 글자를 고쳤는지
+    /// 저장한 내용과 다른지
     pub dirty: bool,
+    /// 색을 다시 입혀야 하는지
+    pub stale: bool,
     /// 뒤에서 색을 다시 입히는 중인지
     pub painting: bool,
 }
@@ -125,7 +127,6 @@ impl Edit {
     pub fn put(&mut self, t: &Text, offset: usize) {
         let line = t.line_of(offset);
         self.seat(line, offset - t.start(line));
-        self.dirty = true;
     }
 
     /// 파일이 바뀌어 줄이 옮겨졌을 때 따라간다

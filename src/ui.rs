@@ -42,6 +42,8 @@ pub struct Ui {
     /// Cmd나 Ctrl을 누르고 있는지
     held: bool,
     drag: bool,
+    /// 저장하지 않은 글자를 버릴지 묻는 Esc를 방금 눌렀는지
+    esc: bool,
     few_colors: bool,
     /// Cmd가 눌렸는지 묻는 방법. 터미널은 Cmd를 알려 주지 않는다
     command: Option<fn() -> bool>,
@@ -339,6 +341,9 @@ impl Ui {
         if let Some(n) = v.hit {
             say(format!("  {}번 줄", number(n as usize + 1)), soft);
         }
+        if v.dirty() {
+            say("  저장 안 함".into(), fg(theme::MODIFIED));
+        }
         let path = match &v.mode {
             Mode::All => {
                 let b = app.against.as_deref().unwrap_or("기준");
@@ -501,20 +506,24 @@ impl Ui {
     }
 
     /// 누른 곳에서 커서가 설 자리. 글자가 없는 오른쪽을 누르면 줄 끝이다
-    fn seat(&self, app: &App, (x, y): (u16, u16)) -> Option<(u32, usize)> {
+    fn seat(&self, app: &App, (x, y): (u16, u16)) -> Option<(usize, u32, usize)> {
         let s = self.code.iter().find(|s| s.y == y && (s.x - GUTTER..=s.end).contains(&x))?;
         let Slot::Doc(d) = &app.view.as_ref()?.sections[s.section].slot else { return None };
+        // 나란히 볼 때 왼쪽은 이전 코드다
+        if d.diff && app.shape.split() && s.x < self.body.x + app.shape.half() {
+            return None;
+        }
         let l = d.b.line(s.line as usize);
         let (mut at, mut last) = (s.x, s.from);
         for c in cells(l).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
             at += c.width as u16;
             last = c.at;
             if x < at {
-                return Some((s.line, c.at));
+                return Some((s.section, s.line, c.at));
             }
         }
         // 줄바꿈한 조각의 끝은 다음 조각의 처음이므로 마지막 글자에 선다
-        Some((s.line, if s.to == l.len() { s.to } else { last }))
+        Some((s.section, s.line, if s.to == l.len() { s.to } else { last }))
     }
 
     /// 터미널 커서를 놓을 칸. 화면 밖에 있으면 없다
@@ -551,7 +560,7 @@ impl Ui {
         let r = Rect::new(a.x, a.bottom() - 1, a.width, 1);
         paint(buf, r, theme::SIDE);
         let key = if self.command.is_some() { "cmd" } else { "ctrl" };
-        let edit = format!("고치는 중 · esc 그만두기 · {key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기");
+        let edit = format!("고치는 중 · ctrl+s 저장 · esc 그만두기 · {key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기");
         let read = format!(
             "{key}+클릭 정의와 사용하는 곳 · ctrl+p 파일 찾기 · tab 메뉴 · ↑↓ enter 고르기 · space 코드 내리기 · backspace 뒤로 · q 끝내기"
         );
@@ -747,6 +756,7 @@ impl Ui {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.key(app, k),
             Event::Mouse(m) => return self.mouse(app, m),
             Event::Paste(s) => {
+                self.esc = false;
                 if let Some(f) = &mut app.find {
                     f.query.extend(s.chars().filter(|c| !c.is_control()));
                     app.search();
@@ -798,6 +808,7 @@ impl Ui {
 
     fn click(&mut self, app: &mut App, at: (u16, u16)) {
         app.tip = None;
+        self.esc = false;
         let hot = self.hots.iter().rev().find(|h| h.0.contains(at.into())).map(|h| h.1.clone());
         if app.find.is_some() || app.uses.is_some() {
             match hot {
@@ -827,8 +838,8 @@ impl Ui {
                 }
             }
             _ => {
-                if let Some((l, c)) = self.seat(app, at) {
-                    app.edit_at(l, c);
+                if let Some((s, l, c)) = self.seat(app, at) {
+                    app.edit_at(s, l, c, at.1 - self.body.y, at);
                 }
             }
         }
@@ -846,10 +857,12 @@ impl Ui {
     fn key(&mut self, app: &mut App, k: KeyEvent) {
         // Cmd를 알려 주는 터미널에서는 Cmd+P도 듣는다
         let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER);
+        let again = std::mem::take(&mut self.esc);
         app.tip = None;
-        if ctrl && matches!(k.code, KeyCode::Char('c' | 'ㅊ')) {
-            app.quit = true;
-            return;
+        match k.code {
+            KeyCode::Char('c' | 'ㅊ') if ctrl => return app.close(),
+            KeyCode::Char('s' | 'ㄴ') if ctrl => return app.save(),
+            _ => {}
         }
         if app.find.is_some() {
             return self.find_key(app, k, ctrl);
@@ -878,7 +891,10 @@ impl Ui {
         // 고치는 동안에는 ctrl이나 alt와 함께 누른 글자와 ←만 원래 일을 한다
         let plain = !ctrl && !alt;
         if app.editing() && (plain || !matches!(k.code, KeyCode::Char(_) | KeyCode::Left)) {
-            if plain {
+            if plain && k.code == KeyCode::Esc {
+                app.stop_editing(again);
+                self.esc = app.editing();
+            } else if plain {
                 edit_key(app, k.code, page);
             }
             return;
@@ -890,7 +906,7 @@ impl Ui {
             _ if back => app.go_back(),
             KeyCode::Char(_) if ctrl || alt => {}
             // 한글을 치는 상태에서도 같은 자리의 키가 듣는다
-            KeyCode::Char('q' | 'ㅂ') => app.quit = true,
+            KeyCode::Char('q' | 'ㅂ') => app.close(),
             KeyCode::Char('j' | 'ㅓ') => app.scroll(1),
             KeyCode::Char('k' | 'ㅏ') => app.scroll(-1),
             KeyCode::Char(' ') | KeyCode::PageDown => app.scroll(page),
@@ -1021,7 +1037,7 @@ fn edit_key(app: &mut App, k: KeyCode, page: i64) {
         KeyCode::PageDown => app.go(Go::Rows(page)),
         KeyCode::Home => app.go(Go::Home),
         KeyCode::End => app.go(Go::End),
-        KeyCode::Esc => app.stop_editing(),
+        KeyCode::Tab => app.indent(),
         _ => {}
     }
 }

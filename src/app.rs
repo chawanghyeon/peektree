@@ -243,6 +243,8 @@ pub struct App {
     /// 목록 위에서 마우스가 마지막으로 움직인 때
     pub hover: Option<Instant>,
     pub quit: bool,
+    /// 여기서 저장한 파일과 그때의 상태. 에이전트가 고친 것과 가려 낸다
+    saved: Vec<(PathBuf, String, Side)>,
     seq: u64,
     pub now: fn() -> i64,
     /// ty를 찾는 방법
@@ -319,6 +321,7 @@ impl App {
             shape: Shape { width: 100, height: 40 },
             hover: None,
             quit: false,
+            saved: vec![],
             seq: 0,
             now: clock,
             find_ty: lsp::find_ty,
@@ -562,6 +565,8 @@ impl App {
 
     fn set_status(&mut self, p: &Path, s: Status) {
         self.watch_files(p.to_path_buf(), s.files.iter().map(|c| c.path.clone()).collect());
+        self.saved.retain(|(d, path, side)| d != p || git::disk(d, path) == *side);
+        let own: HashSet<&str> = self.saved.iter().filter(|x| x.0 == p).map(|x| x.1.as_str()).collect();
         let Some(t) = self.trees.iter_mut().find(|t| t.path == p) else { return };
         let sub = matches!(self.cur.id, Id::Submodule(_)) && self.cur.dir.starts_with(p);
         let mine = self.cur.id == Id::Tree(p.into());
@@ -573,7 +578,11 @@ impl App {
             }
             return;
         }
-        let news = s.error.is_none() && t.status.as_ref().is_some_and(|o| o.files != s.files);
+        let old = t.status.as_ref().filter(|_| s.error.is_none());
+        let changed = old.is_some_and(|o| o.files != s.files);
+        let others =
+            |s: &'_ Status| s.files.iter().filter(|c| !own.contains(c.path.as_str())).cloned().collect::<Vec<_>>();
+        let news = old.is_some_and(|o| others(o) != others(&s));
         if news {
             self.fresh.insert(p.into(), Instant::now() + FLASH);
         }
@@ -590,6 +599,8 @@ impl App {
         self.put_status(s);
         if news {
             self.say("에이전트가 방금 이 워크트리를 고쳤습니다");
+        }
+        if changed {
             self.load_files();
             if !matches!(self.cur.all, Load::No) {
                 self.load_all();
@@ -999,6 +1010,9 @@ impl App {
     }
 
     pub fn go_back(&mut self) {
+        if self.can_back() && self.held() {
+            return;
+        }
         while let Some(s) = self.back.pop() {
             if s.id != self.cur.id && !self.switch(s.id.clone()) {
                 // 그사이 지워진 워크트리나 브랜치는 건너뛴다
@@ -1047,6 +1061,9 @@ impl App {
             let t = if self.has(Tab::Files) { Tab::Files } else { Tab::Changes };
             return self.set_tab(t);
         }
+        if self.held() {
+            return;
+        }
         let tab = self.tab;
         self.remember(tab);
         if !self.switch(id) {
@@ -1057,6 +1074,7 @@ impl App {
     }
 
     fn switch(&mut self, id: Id) -> bool {
+        debug_assert!(self.view.as_ref().is_none_or(|v| !v.dirty()), "저장하지 않은 글자를 잃는다");
         let find = |k: RefKind, n: &str| self.refs.of(k).find(|r| r.name == n).map(|r| r.hash.clone());
         let main = &self.repo.dir;
         let t = match &id {
@@ -1146,7 +1164,8 @@ impl App {
     }
 
     pub fn set_tab(&mut self, t: Tab) {
-        if t == self.tab || !self.has(t) {
+        let all = self.view.as_ref().is_some_and(View::all);
+        if t == self.tab || !self.has(t) || t == Tab::All && !all && self.held() {
             return;
         }
         let was = self.tab;
@@ -1156,7 +1175,6 @@ impl App {
         if t == Tab::Git {
             return;
         }
-        let all = self.view.as_ref().is_some_and(View::all);
         if t == Tab::All && !all {
             self.remember(was);
             if self.cur.all_of != self.against || !matches!(self.cur.all, Load::Ok(_)) {
@@ -1223,6 +1241,7 @@ impl App {
             Act::File(p) => self.visit(Mode::File(p)),
             Act::Change(p) => self.visit(Mode::Diff(p)),
             Act::InCommit(h, p) => self.visit(Mode::Commit(h, p)),
+            Act::InAll(_) | Act::Base(_) if self.held() => {}
             Act::InAll(p) => {
                 if self.view.as_ref().is_some_and(View::all) {
                     self.remember(self.tab);
@@ -1276,7 +1295,7 @@ impl App {
 
     /// 지금 자리를 기억하고 다른 코드를 연다
     fn visit(&mut self, m: Mode) {
-        if self.view.as_ref().is_some_and(|v| v.mode == m) {
+        if self.view.as_ref().is_some_and(|v| v.mode == m) || self.held() {
             return;
         }
         self.remember(self.tab);
@@ -1284,6 +1303,7 @@ impl App {
     }
 
     fn show(&mut self, m: Mode, at: Option<Anchor>, hit: Option<u32>) {
+        debug_assert!(self.view.as_ref().is_none_or(|v| !v.dirty()), "저장하지 않은 글자를 잃는다");
         self.seq += 1;
         let mut v = View::new(self.seq, m, self.shape).at(at);
         if let Some(n) = hit {
@@ -1388,13 +1408,64 @@ impl App {
         self.view.as_ref().is_some_and(|v| v.edit.is_some())
     }
 
-    /// 지금 파일 전체를 보고 있으면 이 자리에 커서를 둔다
-    pub fn edit_at(&mut self, line: u32, at: usize) {
-        let live = self.cur.id.live();
-        if let Some(v) = self.view.as_mut().filter(|v| live && matches!(v.mode, Mode::File(_))) {
-            v.edit_at(line as usize, at);
-            self.cursor = None;
+    /// 저장하지 않은 글자가 있으면 멈추고 알린다. 보던 코드를 치우는 일은 모두 먼저 물어본다
+    fn held(&mut self) -> bool {
+        let yes = self.view.as_ref().is_some_and(View::dirty);
+        if yes {
+            // 떠 있는 창을 닫아야 저장하거나 버릴 수 있다
+            (self.find, self.uses) = (None, None);
+            self.say("저장하지 않은 수정이 있습니다. Ctrl+S 저장, Esc 두 번 버리기");
         }
+        yes
+    }
+
+    pub fn close(&mut self) {
+        self.quit = !self.held();
+    }
+
+    /// 지금 코드의 이 자리에 커서를 둔다. diff에서는 그 파일 전체를 연다. `y`는 누른 줄의 화면 위치
+    pub fn edit_at(&mut self, section: usize, line: u32, at: usize, y: u16, click: (u16, u16)) {
+        let live = self.cur.id.live();
+        let Some(v) = self.view.as_mut().filter(|_| live) else { return };
+        let r = match v.mode {
+            Mode::File(_) => v.edit_at(line as usize, at).map(|()| None),
+            Mode::Diff(_) | Mode::All => v.enter(self.seq + 1, section, line as usize, at, y as u32).map(Some),
+            Mode::Outside(_) | Mode::Commit(..) => return,
+        };
+        match r {
+            Err(why) => return self.tip_at(why, Some(click)),
+            Ok(None) => {}
+            Ok(Some(v)) => {
+                self.remember(self.tab);
+                self.seq += 1;
+                self.view = Some(v);
+                self.sync();
+            }
+        }
+        self.cursor = None;
+    }
+
+    /// 고친 글자를 파일에 쓴다
+    pub fn save(&mut self) {
+        let dir = self.cur.dir.clone();
+        let Some(v) = self.view.as_mut().filter(|v| v.dirty()) else { return };
+        if let Err(e) = v.save(&dir) {
+            return self.say(e);
+        }
+        let path = v.sections[0].path.clone();
+        let now = git::disk(&dir, &path);
+        self.saved.retain(|x| (&x.0, &x.1) != (&dir, &path));
+        self.saved.push((dir, path, now));
+        self.say("저장했습니다");
+        // 서브모듈은 메인 폴더의 상태를 따라 다시 읽는다
+        let tree = if let Id::Tree(p) = &self.cur.id { p.clone() } else { self.repo.dir.clone() };
+        self.wake(Dirty::Tree(tree), Duration::ZERO);
+    }
+
+    /// 들여쓰기 한 번
+    pub fn indent(&mut self) {
+        let t = self.view.as_ref().and_then(|v| v.editing()).map_or("", |x| x.0.indent());
+        self.typed(t);
     }
 
     pub fn go(&mut self, to: Go) {
@@ -1420,8 +1491,11 @@ impl App {
         self.paint();
     }
 
-    /// 커서를 없앤다. 저장하지 않은 글자는 버린다
-    pub fn stop_editing(&mut self) {
+    /// 커서를 없앤다. 저장하지 않은 글자는 이어서 두 번째 물었을 때 버린다
+    pub fn stop_editing(&mut self, again: bool) {
+        if !again && self.view.as_ref().is_some_and(View::dirty) {
+            return self.say("Esc를 한 번 더 누르면 저장하지 않은 글자를 버립니다. Ctrl+S 저장");
+        }
         if let Some(v) = &mut self.view {
             v.leave();
         }
@@ -1431,7 +1505,7 @@ impl App {
     /// 고친 코드의 색을 뒤에서 다시 입힌다. 큰 파일에서도 치는 것이 밀리지 않는다
     fn paint(&mut self) {
         let Some(v) = &mut self.view else { return };
-        let Some((t, mut e, _)) = v.editing().filter(|x| x.1.dirty && !x.1.painting) else { return };
+        let Some((t, mut e, _)) = v.editing().filter(|x| x.1.stale && !x.1.painting) else { return };
         let (id, src, path) = (v.id, t.src.clone(), v.sections[0].path.clone());
         e.painting = true;
         v.edit = Some(e);
@@ -1526,6 +1600,9 @@ impl App {
     }
 
     fn jump(&mut self, p: &Place) {
+        if self.held() {
+            return;
+        }
         self.remember(self.tab);
         let m = match p.path.strip_prefix(&self.cur.dir) {
             // 워크트리 안에 있어도 가상환경의 파일은 목록에 없는 외부 파일이다
@@ -1626,6 +1703,9 @@ impl App {
         let Some(f) = &self.find else { return };
         let Some(p) = f.hits.get(i).cloned() else { return };
         let changed = f.kinds.contains_key(&p);
+        if self.held() {
+            return;
+        }
         self.find = None;
         let was = self.tab;
         self.remember(was);
@@ -1649,8 +1729,9 @@ impl App {
         match (a, mode) {
             (Act::Open(id), _) => *id == self.cur.id,
             (Act::File(p), Some(Mode::File(q) | Mode::Diff(q))) => p == q,
-            (Act::Change(p), Some(Mode::Diff(q))) => p == q,
-            (Act::InAll(p), Some(Mode::All)) => self.path().as_ref() == Some(p),
+            // diff를 눌러 그 파일을 고치는 동안에도 목록에서 어느 파일인지 보인다
+            (Act::Change(p), Some(Mode::Diff(q) | Mode::File(q))) => p == q,
+            (Act::InAll(p), Some(Mode::All | Mode::File(_))) => self.path().as_ref() == Some(p),
             (Act::InCommit(h, p), Some(Mode::Commit(g, q))) => h == g && p == q,
             _ => false,
         }

@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// 이보다 큰 파일은 열지 않는다
 const MAX: u64 = 32 << 20;
+/// 파일 맨 앞에 붙는 BOM
+pub const MARK: &str = "\u{feff}";
 
 struct Cat {
     child: Child,
@@ -119,17 +121,23 @@ impl Store {
                 "내용은 같고, 실행 권한이나 git에 올린 상태만 바뀌었습니다.".into()
             });
         }
-        let d = Doc::diff(text(old, a), text(&c.path, b));
+        let (mark, lock) = match c.b {
+            Side::Disk { .. } => present(&b, &dir.join(&c.path)),
+            _ => (false, Some("지금 파일이 아니라서 고칠 수 없습니다")),
+        };
+        let d = Doc { mark, lock, ..Doc::diff(text(old, a), text(&c.path, b)) };
         if d.rows.is_empty() { Err("줄 끝의 줄바꿈 글자만 바뀌었습니다.".into()) } else { Ok(d) }
     }
 
     /// 파일 전체
     pub fn file(&self, dir: &Path, path: &str, rev: Option<&str>) -> Res<Doc> {
-        let b = match rev {
-            Some(r) => self.get(&format!("{r}:{path}"))?,
-            None => disk(&dir.join(path))?,
+        let Some(r) = rev else {
+            let p = dir.join(path);
+            let b = disk(&p)?;
+            let (mark, lock) = present(&b, &p);
+            return Ok(Doc { mark, lock, ..whole(path, b)? });
         };
-        whole(path, b)
+        whole(path, self.get(&format!("{r}:{path}"))?)
     }
 }
 
@@ -146,6 +154,55 @@ fn whole(path: &str, b: Vec<u8>) -> Res<Doc> {
         return Err("빈 파일입니다.".into());
     }
     Ok(Doc::file(text(path, b)))
+}
+
+/// 지금 파일에 BOM이 있는지와, 고치면 원래 내용을 잃는 파일이면 그 이유
+fn present(b: &[u8], p: &Path) -> (bool, Option<&'static str>) {
+    let lock = if link(p) {
+        Some("다른 파일을 가리키는 링크라서 고칠 수 없습니다")
+    } else if std::str::from_utf8(b).is_err() {
+        Some("UTF-8이 아닌 글자가 있어 고칠 수 없습니다")
+    } else {
+        None
+    };
+    (b.starts_with(MARK.as_bytes()), lock)
+}
+
+fn link(p: &Path) -> bool {
+    p.symlink_metadata().is_ok_and(|m| m.is_symlink())
+}
+
+/// 저장하려다 본, 읽었을 때와 달라진 내용. 안쪽이 None이면 지워진 파일이다
+pub type Seen = Option<Option<Vec<u8>>>;
+
+/// 읽었던 내용이 `was`인 파일에 `new`를 쓴다. 그사이 바뀌었으면 한 번은 쓰지 않고 `seen`에 남긴다.
+/// 같은 파일에 바로 써서 실행 권한과 하드 링크를 지킨다
+pub fn save(p: &Path, was: &[u8], new: &[u8], seen: &mut Seen) -> Res<()> {
+    if link(p) {
+        return Err("그사이 다른 파일을 가리키는 링크로 바뀌어 저장하지 못했습니다".into());
+    }
+    let gone = p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let now = if gone { None } else { Some(disk(p).map_err(|e| format!("저장하지 못했습니다. {e}"))?) };
+    if now.as_deref() == Some(new) {
+        return Ok(());
+    }
+    if now.as_deref() != Some(was) && seen.as_ref() != Some(&now) {
+        *seen = Some(now);
+        return Err(if gone {
+            "그사이 파일이 지워져 저장하지 않았습니다. 한 번 더 누르면 다시 만듭니다".into()
+        } else {
+            "그사이 파일이 바뀌어 저장하지 않았습니다. 한 번 더 누르면 덮어씁니다".into()
+        });
+    }
+    std::fs::write(p, new).map_err(|e| unsaved(&e))
+}
+
+fn unsaved(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "저장하지 못했습니다. 폴더가 지워졌습니다".into(),
+        std::io::ErrorKind::PermissionDenied => "저장하지 못했습니다. 파일을 쓸 권한이 없습니다".into(),
+        _ => format!("저장하지 못했습니다: {e}"),
+    }
 }
 
 fn failed(e: &std::io::Error) -> String {
@@ -175,7 +232,7 @@ fn disk(p: &Path) -> Res<Vec<u8>> {
 fn text(path: &str, b: Vec<u8>) -> Arc<Text> {
     let s = String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     // 파일 맨 앞의 BOM은 글자가 아니다
-    let s = match s.strip_prefix('\u{feff}') {
+    let s = match s.strip_prefix(MARK) {
         Some(r) => r.to_string(),
         None => s,
     };
@@ -246,6 +303,7 @@ mod tests {
         let e = |k| failed(&std::io::Error::from(k));
         assert_eq!(e(std::io::ErrorKind::PermissionDenied), "파일을 읽을 권한이 없습니다.");
         assert!(e(std::io::ErrorKind::TimedOut).starts_with("파일을 읽지 못했습니다: "));
+        assert!(unsaved(&std::io::ErrorKind::StorageFull.into()).starts_with("저장하지 못했습니다: "));
     }
 
     #[test]
