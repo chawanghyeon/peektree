@@ -124,6 +124,8 @@ pub struct Worktree {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub files: Vec<Change>,
+    /// 색인에는 있지만 폴더에는 없는 파일
+    pub gone: Vec<String>,
     /// 마지막으로 고친 시각. 고친 파일이 없으면 마지막 커밋 시각 (나노초)
     pub nanos: u64,
     /// 폴더가 지워졌거나 읽지 못한 이유
@@ -239,20 +241,26 @@ fn mtime(m: &std::fs::Metadata) -> u64 {
 
 /// 커밋하지 않은 변경. 새 파일도 넣는다. 줄 수는 `count`가 따로 센다.
 pub fn status(dir: &Path) -> Res<Vec<Change>> {
+    Ok(changes(dir)?.0)
+}
+
+/// 커밋하지 않은 변경과, 색인에는 있지만 폴더에는 없는 파일
+fn changes(dir: &Path) -> Res<(Vec<Change>, Vec<String>)> {
     let out = run(dir, &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--find-renames"])?;
-    let mut list = parse_status(&text(out));
-    on_disk(dir, &mut list);
+    let (mut list, mut gone) = parse_status(&text(out));
+    on_disk(dir, &mut list, &mut gone);
     list.sort_by(|a, b| order(&a.path, &b.path));
-    Ok(list)
+    Ok((list, gone))
 }
 
 /// 고친 파일의 지금 상태를 채운다
-fn on_disk(dir: &Path, list: &mut Vec<Change>) {
+fn on_disk(dir: &Path, list: &mut Vec<Change>, gone: &mut Vec<String>) {
     list.retain_mut(|c| {
         if c.kind != Kind::Deleted {
             c.b = disk(dir, &c.path);
             // 목록을 받은 사이에 지워진 파일
             if c.b == Side::None {
+                gone.push(c.path.clone());
                 return false;
             }
         }
@@ -260,8 +268,8 @@ fn on_disk(dir: &Path, list: &mut Vec<Change>) {
     });
 }
 
-pub fn parse_status(s: &str) -> Vec<Change> {
-    let mut out: Vec<Change> = vec![];
+fn parse_status(s: &str) -> (Vec<Change>, Vec<String>) {
+    let (mut out, mut lost): (Vec<Change>, Vec<String>) = (vec![], vec![]);
     let mut at: HashMap<String, usize> = HashMap::new();
     let mut it = s.split('\0');
     let none = Side::Disk { time: 0, len: 0 };
@@ -299,6 +307,9 @@ pub fn parse_status(s: &str) -> Vec<Change> {
                 let (xy, sub, mode, hash, path) = (f[1], f[2], f[3], f[6], f[f.len() - 1]);
                 let old = if two { it.next() } else { None };
                 let gone = xy.ends_with('D') || xy == "D.";
+                if xy.ends_with('D') {
+                    lost.push(path.into());
+                }
                 let new = mode == "000000" && !two;
                 if new && gone {
                     continue;
@@ -343,12 +354,12 @@ pub fn parse_status(s: &str) -> Vec<Change> {
             _ => {}
         }
     }
-    out
+    (out, lost)
 }
 
 /// 고친 파일과 그 시각 중 가장 늦은 것을 구한다
 pub fn summary(dir: &Path, head: &str) -> Status {
-    let files = match status(dir) {
+    let (files, gone) = match changes(dir) {
         Ok(f) => f,
         Err(e) => return Status { error: Some(e), ..Default::default() },
     };
@@ -364,7 +375,7 @@ pub fn summary(dir: &Path, head: &str) -> Status {
         let secs = line(dir, &["show", "-s", "--format=%ct", head]).ok().and_then(|t| t.parse::<u64>().ok());
         nanos = secs.unwrap_or(0) * 1_000_000_000;
     }
-    Status { files, nanos, error: None }
+    Status { files, gone, nanos, error: None }
 }
 
 impl Status {
@@ -587,6 +598,20 @@ pub fn tracked(dir: &Path) -> Res<Paths> {
     Ok(zero(&text(run(dir, &["ls-files", "-z", "--cached"])?)).collect())
 }
 
+/// 읽을 수 있는 모든 파일을 이미 읽은 상태로 알아낸다. 폴더를 뒤지지 않아 `files`보다 열 배쯤 빠르다
+pub fn listed(dir: &Path, s: &Status) -> Res<Paths> {
+    let known = tracked(dir)?;
+    let gone: HashSet<&str> = s.gone.iter().map(String::as_str).collect();
+    let new = s.files.iter().filter(|c| c.kind != Kind::Deleted).map(|c| c.path.as_str());
+    Ok(sorted(known.iter().filter(|p| !gone.contains(p)).chain(new).collect()))
+}
+
+fn sorted(mut list: Vec<&str>) -> Paths {
+    list.sort_by(|a, b| order(a, b));
+    list.dedup();
+    list.into_iter().collect()
+}
+
 /// 읽을 수 있는 모든 파일. `rev`가 없으면 워크트리의 지금 파일이고, 새 파일은 넣고 지운 파일은 뺀다.
 pub fn files(dir: &Path, rev: Option<&str>) -> Res<Paths> {
     let out = match rev {
@@ -596,10 +621,7 @@ pub fn files(dir: &Path, rev: Option<&str>) -> Res<Paths> {
     let gone = if rev.is_none() { text(run(dir, &["ls-files", "-z", "--deleted"])?) } else { String::new() };
     let gone: HashSet<&str> = zero(&gone).collect();
     let out = text(out);
-    let mut list: Vec<&str> = zero(&out).filter(|p| !p.ends_with('/') && !gone.contains(p)).collect();
-    list.sort_by(|a, b| order(a, b));
-    list.dedup();
-    Ok(list.into_iter().collect())
+    Ok(sorted(zero(&out).filter(|p| !p.ends_with('/') && !gone.contains(p)).collect()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -902,7 +924,7 @@ mod tests {
             format!("1 AD N... 000000 100644 000000 {z} {h} never.py"),
         ]
         .join("\0");
-        let got: Vec<_> = parse_status(&s).into_iter().map(|c| (c.path, c.kind, c.old)).collect();
+        let got: Vec<_> = parse_status(&s).0.into_iter().map(|c| (c.path, c.kind, c.old)).collect();
         assert_eq!(
             got,
             [
@@ -973,7 +995,7 @@ mod tests {
             "source.py".into(),
         ]
         .join("\0");
-        let got: Vec<_> = parse_status(&s).into_iter().map(|c| (c.path, c.kind, c.old, c.a)).collect();
+        let got: Vec<_> = parse_status(&s).0.into_iter().map(|c| (c.path, c.kind, c.old, c.a)).collect();
         let blob = Side::Blob(h);
         assert_eq!(
             got,
@@ -990,8 +1012,9 @@ mod tests {
     fn files_gone_since_the_status_are_dropped() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("here.py"), "a\n").unwrap();
-        let mut l = parse_status("? here.py\0? gone.py");
-        on_disk(d.path(), &mut l);
+        let (mut l, mut gone) = parse_status("? here.py\0? gone.py");
+        on_disk(d.path(), &mut l, &mut gone);
+        assert_eq!(gone, ["gone.py"]);
         assert_eq!(l.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["here.py"]);
         assert!(matches!(l[0].b, Side::Disk { len: 2, .. }));
     }

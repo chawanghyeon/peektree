@@ -223,6 +223,67 @@ fn a_page_of_all_changes_and_the_graph_follow_edits() {
     s.sees("x = 1");
 }
 
+/// 상태로 알아낸 파일 목록은 폴더를 모두 뒤진 목록과 같다
+#[test]
+fn the_file_list_from_the_status_is_the_same_as_a_full_search() {
+    let r = Repo::new();
+    let sub = Repo::new();
+    git(&r.root, &["submodule", "add", "-q", sub.root.to_str().unwrap(), "libs/kit"]);
+    let all = "stay edit rm mv mvrm uncache uncache_ignore unstaged_rm both ours theirs";
+    for n in all.split(' ') {
+        write(&r.root, &format!("d/{n}.py"), &format!("{n}\n"));
+    }
+    write(&r.root, ".gitignore", "*ignore*\n.venv\n");
+    git(&r.root, &["add", "-Af"]);
+    commit(&r.root, "처음 모양");
+    let same = |what: &str| {
+        let s = peektree::git::summary(&r.root, "");
+        let (fast, full) = (peektree::git::listed(&r.root, &s).unwrap(), peektree::git::files(&r.root, None).unwrap());
+        assert_eq!(fast.iter().collect::<Vec<_>>(), full.iter().collect::<Vec<_>>(), "{what}");
+        full.iter().map(String::from).collect::<Vec<_>>()
+    };
+    same("그대로");
+    // 충돌
+    git(&r.root, &["switch", "-qc", "other"]);
+    for n in ["both", "ours"] {
+        write(&r.root, &format!("d/{n}.py"), "저쪽\n");
+    }
+    std::fs::remove_file(r.root.join("d/theirs.py")).unwrap();
+    commit(&r.root, "저쪽");
+    git(&r.root, &["switch", "-q", "-"]);
+    for n in ["both", "theirs"] {
+        write(&r.root, &format!("d/{n}.py"), "이쪽\n");
+    }
+    std::fs::remove_file(r.root.join("d/ours.py")).unwrap();
+    commit(&r.root, "이쪽");
+    let _ = std::process::Command::new("git").args(["merge", "-q", "other"]).current_dir(&r.root).output();
+    same("충돌");
+    std::fs::remove_file(r.root.join("d/both.py")).unwrap();
+    same("충돌한 파일을 지움");
+    git(&r.root, &["reset", "-q", "--hard"]);
+    // 색인과 폴더가 서로 다른 모든 모양
+    write(&r.root, "d/edit.py", "고침\n");
+    git(&r.root, &["rm", "-q", "d/rm.py"]);
+    git(&r.root, &["mv", "d/mv.py", "e.py"]);
+    git(&r.root, &["mv", "d/mvrm.py", "f.py"]);
+    std::fs::remove_file(r.root.join("f.py")).unwrap();
+    git(&r.root, &["rm", "-q", "--cached", "d/uncache.py", "d/uncache_ignore.py"]);
+    std::fs::remove_file(r.root.join("d/unstaged_rm.py")).unwrap();
+    write(&r.root, "added_then_gone.py", "1\n");
+    write(&r.root, "added.py", "1\n");
+    git(&r.root, &["add", "added.py", "added_then_gone.py"]);
+    std::fs::remove_file(r.root.join("added_then_gone.py")).unwrap();
+    write(&r.root, "새 폴더/new.py", "1\n");
+    write(&r.root, "ignored.py", "1\n");
+    write(&r.root, "libs/kit/dirty.py", "1\n");
+    git(&r.root, &["init", "-q", "nested"]);
+    write(&r.root, "nested/in.py", "1\n");
+    let l = same("모두 섞임");
+    for (p, there) in [("e.py", true), ("f.py", false), ("d/uncache.py", true), ("d/uncache_ignore.py", false)] {
+        assert_eq!(l.iter().any(|x| x == p), there, "{p} {l:?}");
+    }
+}
+
 /// 고친 파일이 이미 있어도 새 파일과 지운 파일이 전체 파일 목록에 바로 나온다
 #[test]
 fn the_file_list_follows_new_and_deleted_files() {

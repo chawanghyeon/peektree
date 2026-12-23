@@ -589,7 +589,7 @@ impl App {
         let changed = old.is_some_and(|o| o.files != s.files);
         // 있던 파일의 내용만 바뀌면 파일 목록은 그대로다
         let names = |s: &Status| s.files.iter().map(|c| (c.path.clone(), c.old.clone(), c.kind)).collect::<Vec<_>>();
-        let listed = old.is_some_and(|o| names(o) != names(&s));
+        let listed = old.is_none_or(|o| o.gone != s.gone || names(o) != names(&s));
         let others =
             |s: &'_ Status| s.files.iter().filter(|c| !own.contains(c.path.as_str())).cloned().collect::<Vec<_>>();
         let news = old.is_some_and(|o| others(o) != others(&s));
@@ -873,8 +873,19 @@ impl App {
         }
         self.cur.files.wait();
         let rev = self.cur.rev.clone();
+        let mut known = None;
+        if let Id::Tree(p) = &self.cur.id {
+            known = self.trees.iter().find(|t| t.path == *p).and_then(|t| t.status.clone());
+            if known.is_none() {
+                // 상태를 읽으면 다시 부른다
+                return;
+            }
+        }
         self.fetch(
-            move |d| git::files(d, rev.as_deref()),
+            move |d| match known {
+                Some(s) if s.error.is_none() => git::listed(d, &s),
+                _ => git::files(d, rev.as_deref()),
+            },
             |app, r| {
                 let r = r.map(Arc::new);
                 if let (Ok(l), Id::Submodule(_)) = (&r, &app.cur.id) {
