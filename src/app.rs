@@ -1277,15 +1277,6 @@ impl App {
         }
     }
 
-    /// 지금 읽는 파일
-    pub fn path(&self) -> Option<String> {
-        let v = self.view.as_ref()?;
-        match &v.mode {
-            Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) | Mode::Past(_, p) | Mode::Since(p) => Some(p.clone()),
-            Mode::Outside(_) => None,
-        }
-    }
-
     pub fn change(&self, p: &str) -> Option<&Change> {
         self.cur.changes.ok()?.iter().find(|c| c.path == p)
     }
