@@ -6,13 +6,14 @@ use crate::git::{self, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Si
 use crate::lsp::{self, Lsp, Place};
 use crate::pool::Pool;
 use crate::search;
-use crate::store::{self, Store};
+use crate::store::{self, Files, Store};
 use crate::syntax;
 use crate::text::{self, Text};
 use crate::view::{Anchor, End, Load as Want, Mode, Shape, View};
 use crate::watch::{Dirty, How, Watch};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -142,11 +143,31 @@ pub struct Here {
     seat: Option<(usize, usize)>,
 }
 
-pub enum UseRow {
-    File(String, usize),
-    Line { place: Place, text: String },
+/// 보고 있는 워크트리나 지난 시점의 모든 파일에서 글자 찾기
+pub struct Grep {
+    pub query: String,
+    /// 찾는 곳의 이름
+    pub name: String,
+    /// 워크트리에서 지난 커밋의 파일을 보고 있었으면 그 커밋
+    commit: Option<String>,
+    pub list: Uses,
+    /// 너무 많아 다 찾지 않았는지
+    pub more: bool,
+    /// 아직 찾는 중인지
+    pub wait: bool,
+    pub error: Option<String>,
 }
 
+pub enum UseRow {
+    File(String, usize),
+    /// `place`의 칸은 `text`에서 센다
+    Line {
+        place: Place,
+        text: String,
+    },
+}
+
+#[derive(Default)]
 pub struct Uses {
     pub word: String,
     pub rows: Vec<UseRow>,
@@ -266,6 +287,9 @@ pub struct App {
     pub find: Option<Find>,
     pub uses: Option<Uses>,
     pub here: Option<Here>,
+    pub grep: Option<Grep>,
+    /// 전체 찾기의 차례. 늘어나면 앞의 찾기는 멈춘다
+    turn: Arc<AtomicU64>,
     pub tip: Option<Tip>,
     /// 방금 바뀐 워크트리
     pub fresh: HashMap<PathBuf, Instant>,
@@ -350,6 +374,8 @@ impl App {
             find: None,
             uses: None,
             here: None,
+            grep: None,
+            turn: Arc::default(),
             tip: None,
             fresh: HashMap::new(),
             lsp: Arc::default(),
@@ -930,6 +956,9 @@ impl App {
                 if app.find.as_ref().is_some_and(|f| f.wait) {
                     app.start_find();
                 }
+                if app.grep.as_ref().is_some_and(|g| g.wait) {
+                    app.sweep();
+                }
             },
         );
     }
@@ -1252,7 +1281,7 @@ impl App {
     pub fn path(&self) -> Option<String> {
         let v = self.view.as_ref()?;
         match &v.mode {
-            Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) | Mode::Since(p) => Some(p.clone()),
+            Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) | Mode::Past(_, p) | Mode::Since(p) => Some(p.clone()),
             Mode::Outside(_) => None,
         }
     }
@@ -1351,7 +1380,7 @@ impl App {
             Mode::Diff(p) => (self.cur.changes.ok(), p, Tab::Changes),
             Mode::Since(p) => (self.cur.all.ok(), p, Tab::All),
             Mode::Commit(h, p) => (self.cur.opened.get(h).and_then(Load::ok), p, Tab::Commits),
-            Mode::File(_) | Mode::Outside(_) => return,
+            Mode::File(_) | Mode::Outside(_) | Mode::Past(..) => return,
         };
         let side = |c: &&Change| git::order(&c.path, path).is_gt() == down && c.path != *path;
         let to = list.and_then(|l| if down { l.iter().find(side) } else { l.iter().rfind(side) });
@@ -1405,6 +1434,7 @@ impl App {
                 Ok((p.clone(), None, (Side::None, b)))
             }
             Mode::Outside(p) => Ok((p.to_string_lossy().into_owned(), None, (Side::None, git::disk(p, "")))),
+            Mode::Past(h, p) => Ok((p.clone(), None, (Side::None, Side::Blob(h.clone())))),
             Mode::Diff(p) => match &self.cur.changes {
                 Load::Ok(l) => match l.iter().find(|c| c.path == *p) {
                     Some(c) => Ok(one(c)),
@@ -1448,6 +1478,7 @@ impl App {
                 let r = match (&change, mode) {
                     (Some(c), _) => store.diff(&dir, c),
                     (None, Mode::Outside(p)) => store::outside(&p),
+                    (None, Mode::Past(h, _)) => store.file(&dir, &path, Some(&h)),
                     (None, _) => store.file(&dir, &path, rev.as_deref()),
                 };
                 (want, r)
@@ -1481,12 +1512,13 @@ impl App {
 
     /// 떠 있는 창이 있는지
     pub fn floating(&self) -> bool {
-        self.find.is_some() || self.uses.is_some()
+        self.find.is_some() || self.uses.is_some() || self.grep.is_some()
     }
 
     /// 떠 있는 창을 닫는다
     pub fn dismiss(&mut self) {
-        (self.find, self.uses) = (None, None);
+        (self.find, self.uses, self.grep) = (None, None, None);
+        self.turn.fetch_add(1, Ordering::Relaxed);
         let Some((h, v)) = self.here.take().zip(self.view.as_ref()) else { return };
         // 찾다가 읽던 자리를 벗어났으면 돌아갈 수 있게 한다
         let folds = v.hit != h.from.hit && (v.unfolded() || h.unfolded);
@@ -1517,7 +1549,7 @@ impl App {
         let r = match v.mode {
             Mode::File(_) => v.edit_at(line as usize, at).map(|()| None),
             Mode::Diff(_) | Mode::Since(_) => v.enter(self.seq + 1, line as usize, at, y as u32).map(Some),
-            Mode::Outside(_) | Mode::Commit(..) => return,
+            Mode::Outside(_) | Mode::Commit(..) | Mode::Past(..) => return,
         };
         match r {
             Err(why) => return self.tip_at(why, Some(click)),
@@ -1636,7 +1668,7 @@ impl App {
     /// 누르면 이동할 수 있는 이름. 지운 줄, 지난 커밋, 브랜치의 코드에는 없다
     pub fn name_at(&self, line: u32, at: usize) -> Option<(Arc<Doc>, std::ops::Range<usize>)> {
         let v = self.view.as_ref()?;
-        if !self.cur.id.live() || matches!(v.mode, Mode::Commit(..)) || line == NONE {
+        if !self.cur.id.live() || matches!(v.mode, Mode::Commit(..) | Mode::Past(..)) || line == NONE {
             return None;
         }
         let d = v.doc()?;
@@ -1716,10 +1748,84 @@ impl App {
 
     // 글자 찾기
 
+    /// 연 파일에서 찾는다. 연 파일이 없거나 이미 거기서 찾고 있으면 전체에서 찾는다
     pub fn start_search(&mut self) {
-        let Some(v) = &self.view else { return };
+        if let Some(h) = self.here.take() {
+            // 고른 뒤 한 번만 뒤로 가도 찾기 전에 읽던 자리로 돌아오게 한다
+            if let Some(v) = &mut self.view {
+                v.restore(h.from.at, h.from.hit, h.seat);
+            }
+            return self.start_grep(h.query);
+        }
+        let Some(v) = self.view.as_ref().filter(|v| v.waiting() || v.doc().is_some()) else {
+            return self.start_grep(String::new());
+        };
         let (unfolded, seat) = (v.unfolded(), v.edit.map(|e| (e.line, e.at)));
         self.here = Some(Here { query: String::new(), hits: vec![], pick: 0, from: self.spot(), unfolded, seat });
+    }
+
+    fn start_grep(&mut self, query: String) {
+        let commit = match self.view.as_ref().map(|v| &v.mode) {
+            Some(Mode::Commit(h, _) | Mode::Past(h, _)) => Some(h.clone()),
+            _ => None,
+        };
+        let name = commit.as_ref().map_or_else(|| self.cur.name.clone(), |h| format!("커밋 {}", short(h)));
+        let list = Uses::default();
+        self.grep = Some(Grep { query, name, commit, list, more: false, wait: false, error: None });
+        self.sweep();
+    }
+
+    /// 친 글자를 뒤에서 찾는다. 답이 올 때까지는 앞의 답을 그대로 보여 준다
+    pub fn sweep(&mut self) {
+        let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
+        let Some(g) = &mut self.grep else { return };
+        (g.wait, g.error) = (!g.query.is_empty(), None);
+        if !g.wait {
+            (g.list, g.more) = (Uses::default(), false);
+            return;
+        }
+        let files = match (g.commit.as_ref().or(self.cur.rev.as_ref()), &self.cur.files) {
+            // stash의 새 파일은 세 번째 부모에 있다
+            (Some(h), _) if matches!(self.cur.id, Id::Stash(_)) => Files::Then(vec![h.clone(), format!("{h}^3")]),
+            (Some(h), _) => Files::Then(vec![h.clone()]),
+            (None, Load::Ok(l)) => Files::Now(l.clone()),
+            (None, Load::Err(e)) => {
+                (g.wait, g.error, g.list) = (false, Some(e.clone()), Uses::default());
+                return;
+            }
+            // 목록을 다 읽으면 다시 부른다
+            (None, _) => return,
+        };
+        let (store, dir, query, now) =
+            (self.cur.store.clone(), self.cur.dir.clone(), g.query.clone(), self.turn.clone());
+        self.job(
+            true,
+            move || search::sweep(&store, &dir, &files, &query, || now.load(Ordering::Relaxed) != turn),
+            move |app, r| {
+                let Some(g) = app.grep.as_mut().filter(|_| app.turn.load(Ordering::Relaxed) == turn) else { return };
+                g.wait = false;
+                match r {
+                    Ok((list, more)) => (g.list, g.more) = (list, more),
+                    Err(e) => (g.error, g.list) = (Some(e), Uses::default()),
+                }
+            },
+        );
+    }
+
+    /// 전체에서 찾은 줄로 간다
+    pub fn pick_found(&mut self, i: usize) {
+        let Some(g) = self.grep.as_ref().filter(|g| !g.wait) else { return };
+        let Some(UseRow::Line { place, .. }) = g.list.rows.get(i) else { return };
+        let (p, line) = (place.path.to_string_lossy().into_owned(), place.line);
+        let new = matches!(self.cur.id, Id::Stash(_)) && self.change(&p).is_some_and(|c| c.kind == Kind::Added);
+        let m = match &g.commit {
+            Some(h) => Mode::Past(h.clone(), p),
+            // stash의 새 파일은 stash의 커밋에 없어 변경으로만 볼 수 있다
+            None if new => Mode::Diff(p),
+            None => Mode::File(p),
+        };
+        self.dismiss();
+        self.open_at(m, line);
     }
 
     /// 찾기 시작한 자리로 돌아가, 거기서부터 처음 맞은 곳으로 간다
@@ -1853,7 +1959,7 @@ impl App {
             (Act::File(p) | Act::Change(p) | Act::InAll(p), Some(Mode::File(q) | Mode::Diff(q) | Mode::Since(q))) => {
                 p == q
             }
-            (Act::InCommit(h, p), Some(Mode::Commit(g, q))) => h == g && p == q,
+            (Act::InCommit(h, p), Some(Mode::Commit(g, q) | Mode::Past(g, q))) => h == g && p == q,
             _ => false,
         }
     }

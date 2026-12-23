@@ -23,6 +23,8 @@ pub enum Mode {
     Diff(String),
     /// 커밋 하나가 바꾼 파일
     Commit(String, String),
+    /// 지난 커밋에 있는 파일 전체
+    Past(String, String),
     /// 기준 브랜치에서 갈라진 뒤 바뀐 파일 하나
     Since(String),
 }
@@ -474,7 +476,7 @@ impl View {
 
     /// 바뀐 곳을 차례로 볼 수 있는지
     pub fn stepped(&self) -> bool {
-        !matches!(self.mode, Mode::File(_) | Mode::Outside(_))
+        matches!(self.mode, Mode::Diff(_) | Mode::Since(_) | Mode::Commit(..))
     }
 
     /// 아직 읽는 중인지

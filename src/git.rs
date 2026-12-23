@@ -623,6 +623,19 @@ pub fn files(dir: &Path, rev: Option<&str>) -> Res<Paths> {
     Ok(sorted(zero(&out).filter(|p| !p.ends_with('/') && !gone.contains(p)).collect()))
 }
 
+/// 커밋에 있는 모든 파일의 경로와 내용의 해시
+pub fn tree(dir: &Path, rev: &str) -> Res<Vec<(String, String)>> {
+    let out = text(run(dir, &["ls-tree", "-r", "-z", "--full-tree", rev])?);
+    // 모드 blob 해시\t경로. 서브모듈은 blob이 아니라 commit이다
+    let file = |e: &str| {
+        let (head, path) = e.split_once('\t')?;
+        Some((path.to_string(), head.split_once(" blob ")?.1.to_string()))
+    };
+    let mut list: Vec<_> = zero(&out).filter_map(file).collect();
+    list.sort_by(|a, b| order(&a.0, &b.0));
+    Ok(list)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RefKind {
     Local,

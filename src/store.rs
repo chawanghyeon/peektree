@@ -1,7 +1,7 @@
 //! 파일 내용을 읽는다. 지난 내용은 `git cat-file` 하나를 켜 두고 받아 온다.
 
 use crate::diff::Doc;
-use crate::git::{self, Change, Res, Side};
+use crate::git::{self, Change, Paths, Res, Side};
 use crate::syntax;
 use crate::text::Text;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -58,6 +58,14 @@ impl Cat {
         self.from.read_exact(&mut [0])?;
         Ok(Some(b))
     }
+}
+
+/// 글자를 찾을 파일들
+pub enum Files {
+    /// 폴더에 있는 지금 파일
+    Now(Arc<Paths>),
+    /// 이 커밋들에 있는 파일. 처음 것만 꼭 있어야 한다
+    Then(Vec<String>),
 }
 
 /// 저장소 하나의 지난 내용
@@ -127,6 +135,26 @@ impl Store {
         };
         let d = Doc { mark, lock, ..Doc::diff(text(old, a), text(&c.path, b)) };
         if d.rows.is_empty() { Err("줄 끝의 줄바꿈 글자만 바뀌었습니다.".into()) } else { Ok(d) }
+    }
+
+    /// 파일들의 경로와, 지난 내용이면 그 해시
+    pub fn list(dir: &Path, files: &Files) -> Res<Vec<(String, Option<String>)>> {
+        let revs = match files {
+            Files::Now(p) => return Ok(p.iter().map(|p| (p.into(), None)).collect()),
+            Files::Then(r) => r,
+        };
+        let mut out = vec![];
+        for (i, r) in revs.iter().enumerate() {
+            let list = git::tree(dir, r).or_else(|e| if i == 0 { Err(e) } else { Ok(vec![]) })?;
+            out.extend(list.into_iter().map(|(p, h)| (p, Some(h))));
+        }
+        Ok(out)
+    }
+
+    /// `list`가 답한 파일의 글자. 글자 파일이 아니거나 읽지 못하면 없다
+    pub fn words(&self, dir: &Path, path: &str, hash: Option<&str>) -> Option<String> {
+        let b = hash.map_or_else(|| disk(&dir.join(path)), |h| self.get(h)).ok()?;
+        (!git::binary(&b)).then(|| decode(b))
     }
 
     /// 파일 전체

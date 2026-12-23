@@ -152,7 +152,8 @@ impl Ui {
         self.foot(app, buf);
         let here = self.here(app, buf);
         self.uses(app, buf);
-        let cursor = self.find(app, buf).or(here).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
+        let grep = self.grep(app, buf);
+        let cursor = self.find(app, buf).or(grep).or(here).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
         self.tip(app, buf);
         self.pictures(buf);
         if self.few_colors {
@@ -483,7 +484,7 @@ impl Ui {
                 say(format!("  {}{what}", if main { "메인 폴더의 가상환경에 설치된 " } else { "" }), soft);
                 s[cut..].to_string()
             }
-            Mode::Commit(h, p) => {
+            Mode::Commit(h, p) | Mode::Past(h, p) => {
                 say(format!("  커밋 {}", short(h)), soft);
                 p.clone()
             }
@@ -693,7 +694,7 @@ impl Ui {
             0 => "맞는 곳이 없습니다 · ".into(),
             n => format!("{}곳 중 {}번째 · ", number(n), number(h.pick + 1)),
         };
-        let t = clip(&format!("{n}enter 다음 · ↑ 이전 · esc 닫기"), r.width as usize / 2);
+        let t = clip(&format!("{n}enter 다음 · ↑ 이전 · ctrl+f 전체에서 찾기 · esc 닫기"), r.width as usize / 2);
         let x = r.right() - 1 - width(&t) as u16;
         put(buf, x, r.y, r.right(), &t, fg(theme::SOFT));
         Some((ask(buf, r.x + 2, r.y, x - 1, &h.query, "이 파일에서 찾을 글자"), r.y))
@@ -819,6 +820,30 @@ impl Ui {
         (r, x)
     }
 
+    /// 전체에서 글자를 찾는 창
+    fn grep(&mut self, app: &mut App, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let g = app.grep.as_mut()?;
+        let (r, cursor) = self.panel(buf, &g.query, "코드 속 글자");
+        let t = match (&g.error, g.list.count) {
+            (Some(e), _) => e,
+            _ if g.query.is_empty() => "찾을 글자를 치세요.",
+            (_, 0) if g.wait => "찾는 중",
+            (_, 0) => "그런 글자가 없습니다.",
+            _ => "",
+        };
+        put(buf, r.x + 2, r.y + 2, r.right(), t, fg(theme::SOFT));
+        self.places(buf, Rect::new(r.x, r.y + 2, r.width, r.height.saturating_sub(4)), &mut g.list);
+        let n = number(g.list.count);
+        let t = match (g.wait, g.more) {
+            (true, _) => "에서 찾는 중".into(),
+            (_, true) => format!("에서 {n}곳 넘게 찾아 앞의 것만 보여 줍니다"),
+            _ if g.query.is_empty() => "에서 찾기".into(),
+            _ => format!("에서 {n}곳, 파일 {}개", number(g.list.files)),
+        };
+        put(buf, r.x + 2, r.bottom() - 1, r.right() - 1, &format!("{} 전체{t}", g.name), fg(theme::SOFT));
+        Some((cursor, r.y))
+    }
+
     fn find(&mut self, app: &mut App, buf: &mut Buffer) -> Option<(u16, u16)> {
         let mouse = self.mouse;
         let where_ = app.cur.name.clone();
@@ -893,6 +918,9 @@ impl Ui {
                 } else if let Some(h) = &mut app.here {
                     h.query.extend(s.chars().filter(|c| !c.is_control() || *c == '\t'));
                     app.look();
+                } else if let Some(g) = &mut app.grep {
+                    g.query.extend(s.chars().filter(|c| !c.is_control() || *c == '\t'));
+                    app.sweep();
                 } else if app.uses.is_none() {
                     app.typed(&s);
                 }
@@ -942,7 +970,7 @@ impl Ui {
         let step = |v: usize| (v as i64 + by).max(0) as usize;
         if let Some(f) = &mut app.find {
             f.top = step(f.top);
-        } else if let Some(u) = &mut app.uses {
+        } else if let Some(u) = app.uses.as_mut().or(app.grep.as_mut().map(|g| &mut g.list)) {
             u.top = step(u.top);
         } else if at.0 < self.body.x {
             let t = app.tops.entry(app.tab).or_default();
@@ -959,6 +987,7 @@ impl Ui {
         if app.floating() {
             match hot {
                 Some(Hot::Hit(i)) => app.pick_hit(i),
+                Some(Hot::Use(i)) if app.grep.is_some() => app.pick_found(i),
                 Some(Hot::Use(i)) => app.pick_use(i),
                 _ if self.popup.is_some_and(|p| p.contains(at.into())) => {}
                 _ => app.dismiss(),
@@ -1020,7 +1049,24 @@ impl Ui {
                 KeyCode::Esc => app.dismiss(),
                 KeyCode::Enter | KeyCode::Down => app.aim(1),
                 KeyCode::Up => app.aim(-1),
+                KeyCode::Char('f' | 'ㄹ') if ctrl => app.start_search(),
                 _ if type_in(&mut h.query, k, ctrl) => app.look(),
+                _ => {}
+            };
+        }
+        if let Some(g) = &mut app.grep {
+            let n = self.popup.map_or(1, |p| p.height.saturating_sub(6)).max(1);
+            return match k.code {
+                KeyCode::Esc => app.dismiss(),
+                KeyCode::Enter => {
+                    let i = g.list.pick;
+                    app.pick_found(i);
+                }
+                KeyCode::Up => move_in(&mut g.list, -1, n),
+                KeyCode::Down => move_in(&mut g.list, 1, n),
+                KeyCode::PageUp => move_in(&mut g.list, -(n as i64), n),
+                KeyCode::PageDown => move_in(&mut g.list, n as i64, n),
+                _ if type_in(&mut g.query, k, ctrl) => app.sweep(),
                 _ => {}
             };
         }
