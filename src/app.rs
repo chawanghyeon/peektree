@@ -2,7 +2,7 @@
 
 use crate::diff::{Doc, NONE};
 use crate::edit::Go;
-use crate::git::{self, Change, Commit, Kind, RefKind, Refs, Repo, Res, Side, Status, Worktree};
+use crate::git::{self, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Side, Status, Worktree};
 use crate::lsp::{self, Lsp, Place};
 use crate::pool::Pool;
 use crate::store::{self, Store};
@@ -88,7 +88,7 @@ pub struct Target {
     store: Arc<Store>,
     /// 서브모듈은 자기 브랜치들을 따로 가진다
     refs: Option<Refs>,
-    pub files: Load<Arc<Vec<String>>>,
+    pub files: Load<Arc<Paths>>,
     /// 커밋하지 않은 변경, stash에 넣은 변경, 커밋의 변경
     pub changes: Load<Vec<Change>>,
     pub commits: Load<Vec<Commit>>,
@@ -116,7 +116,7 @@ struct Spot {
 
 pub struct Find {
     pub query: String,
-    files: Arc<Vec<String>>,
+    files: Arc<Paths>,
     pub kinds: HashMap<String, Kind>,
     pub hits: Vec<String>,
     pub pick: usize,
@@ -504,7 +504,7 @@ impl App {
                     if lock(&w).by_folder() {
                         for p in &paths {
                             let l = git::files(p, None).unwrap_or_default();
-                            lock(&w).files(p, l.iter().map(String::as_str));
+                            lock(&w).files(p, l.iter());
                         }
                     }
                     lock(&w).poll
@@ -546,11 +546,11 @@ impl App {
     }
 
     /// 리눅스에서 파일이 들어 있는 폴더를 살핀다
-    fn watch_files(&mut self, dir: PathBuf, files: Vec<String>) {
+    fn watch_files(&mut self, dir: PathBuf, files: Arc<Paths>) {
         let Some(w) = self.watch.clone().filter(|w| lock(w).by_folder()) else { return };
         self.job(
             false,
-            move || lock(&w).files(&dir, files.iter().map(String::as_str)).then_some(dir),
+            move || lock(&w).files(&dir, files.iter()).then_some(dir),
             |app, new| {
                 // 폴더를 살피기 시작하기 전에 생긴 파일을 놓치지 않는다
                 let Some(d) = new else { return };
@@ -564,7 +564,7 @@ impl App {
     }
 
     fn set_status(&mut self, p: &Path, s: Status) {
-        self.watch_files(p.to_path_buf(), s.files.iter().map(|c| c.path.clone()).collect());
+        self.watch_files(p.to_path_buf(), Arc::new(s.files.iter().map(|c| c.path.as_str()).collect()));
         self.saved.retain(|(d, path, side)| d != p || git::disk(d, path) == *side);
         let own: HashSet<&str> = self.saved.iter().filter(|x| x.0 == p).map(|x| x.1.as_str()).collect();
         let Some(t) = self.trees.iter_mut().find(|t| t.path == p) else { return };
@@ -866,10 +866,11 @@ impl App {
         self.fetch(
             move |d| git::files(d, rev.as_deref()),
             |app, r| {
+                let r = r.map(Arc::new);
                 if let (Ok(l), Id::Submodule(_)) = (&r, &app.cur.id) {
                     app.watch_files(app.cur.dir.clone(), l.clone());
                 }
-                app.cur.files = Load::from(r.map(Arc::new));
+                app.cur.files = Load::from(r);
                 if app.find.as_ref().is_some_and(|f| f.wait) {
                     app.start_find();
                 }
@@ -1628,8 +1629,8 @@ impl App {
     pub fn search(&mut self) {
         let Some(f) = &mut self.find else { return };
         let q = f.query.trim().to_lowercase();
-        let gone = f.kinds.iter().filter(|k| *k.1 == Kind::Deleted).map(|k| k.0);
-        let mut hits: Vec<(u8, usize, &String)> = f
+        let gone = f.kinds.iter().filter(|k| *k.1 == Kind::Deleted).map(|k| k.0.as_str());
+        let mut hits: Vec<(u8, usize, &str)> = f
             .files
             .iter()
             .chain(gone)
@@ -1654,7 +1655,7 @@ impl App {
             })
             .collect();
         hits.sort();
-        f.hits = hits.into_iter().map(|h| h.2.clone()).collect();
+        f.hits = hits.into_iter().map(|h| h.2.to_string()).collect();
         (f.pick, f.top) = (0, 0);
     }
 

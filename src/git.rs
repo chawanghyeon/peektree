@@ -546,22 +546,53 @@ pub fn stash_diff(dir: &Path, hash: &str) -> Res<Vec<Change>> {
     Ok(list)
 }
 
+/// 경로 목록. 파일이 수만 개라 글자를 한 덩어리로 이어 두고 끝나는 자리만 적는다
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Paths {
+    text: Box<str>,
+    ends: Box<[u32]>,
+}
+
+impl Paths {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        let mut from = 0;
+        self.ends.iter().map(move |&end| &self.text[std::mem::replace(&mut from, end as usize)..end as usize])
+    }
+
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+}
+
+impl<'a> FromIterator<&'a str> for Paths {
+    fn from_iter<I: IntoIterator<Item = &'a str>>(all: I) -> Self {
+        let mut text = String::new();
+        let ends = all.into_iter().map(|p| {
+            text.push_str(p);
+            text.len() as u32
+        });
+        let ends = ends.collect();
+        Self { text: text.into(), ends }
+    }
+}
+
 /// 읽을 수 있는 모든 파일. `rev`가 없으면 워크트리의 지금 파일이고, 새 파일은 넣고 지운 파일은 뺀다.
-pub fn files(dir: &Path, rev: Option<&str>) -> Res<Vec<String>> {
+pub fn files(dir: &Path, rev: Option<&str>) -> Res<Paths> {
     let out = match rev {
         Some(r) => run(dir, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", r])?,
         None => run(dir, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?,
     };
+    let gone = if rev.is_none() { text(run(dir, &["ls-files", "-z", "--deleted"])?) } else { String::new() };
+    let gone: HashSet<&str> = zero(&gone).collect();
     let out = text(out);
-    let mut list: Vec<String> = zero(&out).filter(|p| !p.ends_with('/')).map(Into::into).collect();
-    if rev.is_none() {
-        let gone = text(run(dir, &["ls-files", "-z", "--deleted"])?);
-        let gone: HashSet<&str> = zero(&gone).collect();
-        list.retain(|p| !gone.contains(p.as_str()));
-    }
+    let mut list: Vec<&str> = zero(&out).filter(|p| !p.ends_with('/') && !gone.contains(p)).collect();
     list.sort_by(|a, b| order(a, b));
     list.dedup();
-    Ok(list)
+    Ok(list.into_iter().collect())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -906,6 +937,14 @@ mod tests {
             ["app", "agent-a388bb8d", "x/app", "y/next", "z/next"]
         );
         assert!(l[0].main && !l[1].main);
+    }
+
+    #[test]
+    fn paths_come_out_as_they_went_in() {
+        let all = ["src/한글.py", "a", "src/b.py"];
+        let p: Paths = all.into_iter().collect();
+        assert_eq!(p.iter().collect::<Vec<_>>(), all);
+        assert_eq!((p.len(), p.is_empty(), Paths::default().is_empty()), (3, false, true));
     }
 
     #[test]

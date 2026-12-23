@@ -442,12 +442,12 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
     let kinds: HashMap<&str, Kind> =
         app.cur.changes.ok().map(|l| l.iter().map(|c| (c.path.as_str(), c.kind)).collect()).unwrap_or_default();
     let mut out = vec![];
-    let f = Folders::<String> {
+    let f = Folders::<&str> {
         path: |p| p,
         open: &|d| (app.dirs.contains(d), Act::Dir(d.into())),
         file: &|p, mut i| {
-            let k = kinds.get(p.as_str()).copied();
-            i.act = Some(Act::File(p.clone()));
+            let k = kinds.get(p).copied();
+            i.act = Some(Act::File(p.to_string()));
             i = i.name(base(p), kind_style(k));
             match k {
                 Some(k) => i.right(letter(k), kind_style(Some(k))),
@@ -456,7 +456,7 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
         },
         pictures,
     };
-    f.draw(list, 0, 0, &mut out);
+    f.draw(&list.iter().collect::<Vec<_>>(), 0, 0, &mut out);
     out
 }
 

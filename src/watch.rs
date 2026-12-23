@@ -46,6 +46,7 @@ struct Shared {
     gits: HashMap<PathBuf, PathBuf>,
     /// 알렸지만 아직 다시 읽지 않은 것. 같은 알림을 쌓지 않는다
     told: HashSet<Dirty>,
+    #[cfg(target_os = "linux")]
     known: ears::Known,
 }
 
@@ -318,8 +319,6 @@ mod ears {
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
-
-    pub type Known = ();
 
     pub struct Ears {
         watcher: notify::RecommendedWatcher,
