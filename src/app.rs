@@ -234,6 +234,8 @@ pub struct App {
     lsp: Arc<Mutex<Option<Lsp>>>,
     /// 목록을 다시 그려야 하는지. 그리는 쪽이 끈다
     pub stale: bool,
+    /// 아무 일이 없어도 이만큼 지나면 깨어나 “3분 전” 같은 글자를 고친다
+    pub idle: Duration,
     /// 이 자리의 줄이 화면에 들어오게 목록을 옮긴다
     pub reveal: bool,
     pub shape: Shape,
@@ -311,6 +313,7 @@ impl App {
             fresh: HashMap::new(),
             lsp: Arc::default(),
             stale: true,
+            idle: Duration::from_secs(20),
             reveal: false,
             shape: Shape { width: 100, height: 40 },
             hover: None,
@@ -405,8 +408,7 @@ impl App {
             .chain(self.fresh.values().copied())
             .chain(self.hover.map(|t| t + CALM))
             .min();
-        // “3분 전”이 바뀌도록 가끔은 다시 그린다
-        next.map_or(Duration::from_secs(20), |t| t.saturating_duration_since(now).min(Duration::from_secs(20)))
+        next.map_or(self.idle, |t| t.saturating_duration_since(now).min(self.idle))
     }
 
     fn refresh(&mut self, d: Dirty) {

@@ -11,6 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ pub struct Repo {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
+    let o = Command::new(peektree::git::program())
         .current_dir(dir)
         .args([
             "-c",
@@ -33,6 +34,11 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
             "protocol.file.allow=always",
             "-c",
             "commit.gpgsign=false",
+            // 커밋한 뒤 git이 뒤에서 따로 정리하면, 복사하는 동안 파일이 생겼다 없어진다
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
         ])
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -54,19 +60,43 @@ pub fn commit(dir: &Path, m: &str) {
     git(dir, &["commit", "-qm", m, "--allow-empty"]);
 }
 
+/// 시험마다 쓰는 저장소. 한 번만 만들고 복사해 git을 덜 부른다
+static SHOP: LazyLock<Repo> = LazyLock::new(|| {
+    let r = Repo::empty();
+    git(&r.root, &["init", "-qb", "main", "--template="]);
+    write(&r.root, ".gitignore", "wt/\n.venv/\n");
+    write(&r.root, "src/app/util.py", "def named(x):\n    return x\n\n\nLIMIT = 3\n");
+    write(&r.root, "src/app/main.py", "from app.util import named\n\n\ndef go(a):\n    return named(a)\n");
+    write(&r.root, "docs/a.md", "# 안내\n");
+    write(&r.root, "README.md", "# shop\n");
+    commit(&r.root, "처음");
+    r
+});
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
 impl Repo {
-    pub fn new() -> Self {
+    fn empty() -> Self {
         let d = tempfile::tempdir().unwrap();
         let root = peektree::git::canon(d.path()).join("shop");
         std::fs::create_dir_all(&root).unwrap();
-        git(&root, &["init", "-qb", "main"]);
-        write(&root, ".gitignore", "wt/\n.venv/\n");
-        write(&root, "src/app/util.py", "def named(x):\n    return x\n\n\nLIMIT = 3\n");
-        write(&root, "src/app/main.py", "from app.util import named\n\n\ndef go(a):\n    return named(a)\n");
-        write(&root, "docs/a.md", "# 안내\n");
-        write(&root, "README.md", "# shop\n");
-        commit(&root, "처음");
         Self { _dir: d, root }
+    }
+
+    pub fn new() -> Self {
+        let r = Self::empty();
+        copy(&SHOP.root, &r.root);
+        r
     }
 
     /// 새 워크트리

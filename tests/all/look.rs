@@ -1,7 +1,6 @@
 //! 실제 저장소의 화면을 HTML로 남긴다. `PEEK_REPO`와 `PEEK_OUT`을 줄 때만 돈다.
 
-mod common;
-use common::Screen;
+use crate::common::Screen;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 #[test]

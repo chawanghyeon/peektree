@@ -1,7 +1,6 @@
 //! 사용자가 정한 동작을 화면에서 확인한다. 번호는 동작 목록의 번호다.
 
-mod common;
-use common::{NONE, Repo, Screen, commit, git, index, long, need_ty, row, until, write};
+use crate::common::{NONE, Repo, Screen, commit, git, index, long, need_ty, row, until, write};
 use crossterm::event::{KeyCode, KeyModifiers};
 use peektree::app::Tab;
 use peektree::theme;

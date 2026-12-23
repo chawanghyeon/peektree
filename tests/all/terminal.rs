@@ -1,7 +1,6 @@
 //! 진짜 터미널처럼 만든 창에서 프로그램을 켜고 끈다.
 
-mod common;
-use common::{Repo, write};
+use crate::common::{Repo, write};
 use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -142,20 +141,6 @@ fn edits_and_messages_are_drawn_without_a_key() {
     t.send("q");
     t.wait("\x1b[?1049l");
     assert!(t.end().success());
-}
-
-/// 아무 일이 없어도 “방금”이 “1분 전”으로 바뀐다
-#[test]
-fn times_move_on_without_a_key() {
-    let r = Repo::new();
-    write(&r.root, "born.py", "a = 1\n");
-    let f = std::fs::File::options().write(true).open(r.root.join("born.py")).unwrap();
-    f.set_modified(std::time::SystemTime::now() - Duration::from_secs(50)).unwrap();
-    let mut t = Term::open(&r.root);
-    t.wait("1개");
-    t.wait("1분 전");
-    t.send("q");
-    t.wait("\x1b[?1049l");
 }
 
 /// 창을 닫으면 프로그램도 끝난다. 닫힘 신호를 무시하게 켰으면(nohup) 다음에 그릴 때,

@@ -1,7 +1,6 @@
 //! 키보드와 마우스로 할 수 있는 일을 하나씩 해 본다.
 
-mod common;
-use common::{NONE, Repo, Screen, commit, git, index, long, need_ty, write};
+use crate::common::{NONE, Repo, Screen, commit, git, index, long, need_ty, write};
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use peektree::app::{Tab, UseRow, Uses};
 use peektree::lsp::Place;

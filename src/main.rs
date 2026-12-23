@@ -63,7 +63,7 @@ fn start(at: &Path) -> Result<(), String> {
     r.map_err(|e| format!("화면을 그리지 못했습니다: {e}"))
 }
 
-fn run(mut app: App, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
+fn run(app: App, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()> {
     std::panic::set_hook(on_panic(std::panic::take_hook()));
     terminal::enable_raw_mode()?;
     enter(&mut stdout(), &app.repo.name)?;
@@ -74,10 +74,20 @@ fn run(mut app: App, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> std::io::Result<()
     std::thread::spawn(move || listen(&tx, crossterm::event::read));
 
     let mut term = Terminal::new(CrosstermBackend::new(std::io::BufWriter::with_capacity(1 << 16, stdout())))?;
-    let mut ui = ui::Ui::new(
+    let ui = ui::Ui::new(
         theme::few_colors(|k| std::env::var(k).ok()),
         cfg!(target_os = "macos").then_some(command_held as fn() -> bool),
     );
+    play(app, ui, &mut term, rx)
+}
+
+/// 앱이 끝날 때까지 바뀐 것을 처리하고 그린다
+fn play(
+    mut app: App,
+    mut ui: ui::Ui,
+    term: &mut Terminal<CrosstermBackend<impl Write>>,
+    rx: &Receiver<Msg>,
+) -> std::io::Result<()> {
     let mut draw = true;
     loop {
         // 시간이 지나 사라질 것을 먼저 지우고 그린다
@@ -182,8 +192,11 @@ fn command_held() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use ratatui::layout::Rect;
+    use ratatui::{TerminalOptions, Viewport};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_closed_window_ends_the_app() {
@@ -224,6 +237,50 @@ mod tests {
         }
         assert!(Closed.flush().is_err());
         assert!(enter(&mut Closed, "shop").is_err());
+    }
+
+    /// 아무 일이 없어도 “방금”이 “1분 전”으로 바뀐다
+    #[test]
+    fn times_move_on_without_a_key() {
+        #[derive(Clone, Default)]
+        struct Out(Arc<Mutex<Vec<u8>>>);
+        impl Write for Out {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let d = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(d.path()).status();
+        assert!(init.unwrap().success());
+        let f = std::fs::File::create(d.path().join("born.py")).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(57)).unwrap();
+        let (tx, rx) = channel();
+        let mut app = App::open(d.path(), tx.clone(), None).unwrap();
+        app.idle = Duration::from_millis(50);
+        let out = Out::default();
+        let seen = out.clone();
+        let user = std::thread::spawn(move || {
+            let has = |t| String::from_utf8_lossy(&seen.0.lock().unwrap()).contains(t);
+            let until = |t| {
+                let end = Instant::now() + Duration::from_secs(30);
+                while !has(t) && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                has(t)
+            };
+            let first = until('방') && !has('분');
+            let ok = first && until('분');
+            tx.send(Msg::Done(Box::new(|app| app.quit = true))).unwrap();
+            ok
+        });
+        let area = Viewport::Fixed(Rect::new(0, 0, 160, 40));
+        let mut term = Terminal::with_options(CrosstermBackend::new(out), TerminalOptions { viewport: area }).unwrap();
+        play(app, ui::Ui::default(), &mut term, &rx).unwrap();
+        assert!(user.join().unwrap(), "글자가 바뀌지 않음");
     }
 
     /// 뒤에서 난 오류를 화면 위에 덮어쓰지 않는다

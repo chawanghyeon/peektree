@@ -1,7 +1,6 @@
 //! 지워진 것, 읽지 못하는 것, 늦게 온 답, 비어 있는 저장소에서도 맞는 화면이 나오는지 본다.
 
-mod common;
-use common::{NONE, Repo, Screen, commit, git, index, long, need_ty, row, until, write};
+use crate::common::{NONE, Repo, Screen, commit, git, index, long, need_ty, row, until, write};
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use peektree::app::{Act, Id};
 use peektree::git::RefKind;
