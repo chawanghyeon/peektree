@@ -273,7 +273,7 @@ fn edits_and_messages_are_drawn_without_a_key() {
     git(&r.root, &["branch", "-D", "old"]);
     t.wait("보고 있던 브랜치가 지워졌습니다");
     let seen = Instant::now();
-    t.wait("클릭 정의와 사용하는 곳");
+    t.wait("q 끝내기");
     assert!(seen.elapsed() < Duration::from_secs(10), "늦게 사라짐: {:?}", seen.elapsed());
     t.send("q");
     t.wait("\x1b[?1049l");

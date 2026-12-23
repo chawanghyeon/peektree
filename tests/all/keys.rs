@@ -308,6 +308,43 @@ fn a_click_on_nothing_changes_nothing() {
     assert_eq!(s.text(), seen);
 }
 
+/// 맨 아래에는 지금 화면에서 듣는 키만 나온다
+#[test]
+fn the_bottom_line_tells_only_the_keys_that_work_here() {
+    let r = Repo::new();
+    write(&r.root, "a.py", &long(100));
+    write(&r.root, "b.txt", "b\n");
+    commit(&r.root, "지난 일");
+    write(&r.root, "a.py", &format!("{}end = 1\n", long(100)));
+    let mut s = Screen::open(&r.root);
+    let foot = |s: &Screen| s.lines().last().unwrap().trim().to_string();
+    let find = "ctrl+p 파일, ctrl+f 글자 찾기";
+    let list = "tab 메뉴 · ↑↓ enter 고르기";
+    assert_eq!(foot(&s), format!("{find} · {list} · q 끝내기"));
+    // Python이 아니고 한 화면에 다 보이는 파일
+    s.menu("파일");
+    s.click("b.txt");
+    assert_eq!(foot(&s), format!("{find} · {list} · backspace 뒤로 · q 끝내기"));
+    s.click("a.py");
+    let name = "ctrl+클릭 정의와 사용하는 곳";
+    assert_eq!(foot(&s), format!("{name} · {find} · {list} · space 코드 내리기 · backspace 뒤로 · q 끝내기"));
+    // 접은 목록에서는 고를 것이 없다
+    s.menu("파일");
+    assert_eq!(foot(&s), format!("{name} · {find} · tab 메뉴 · space 코드 내리기 · backspace 뒤로 · q 끝내기"));
+    s.menu("미커밋");
+    s.click("a.py");
+    assert_eq!(foot(&s), format!("{name} · {find} · n 다음 변경 · {list} · backspace 뒤로 · q 끝내기"));
+    // 지난 커밋에서는 정의로 가지 않는다
+    s.menu("Git");
+    s.click("▸ 커밋 그래프");
+    s.click("지난 일");
+    s.click("a.py");
+    assert!(foot(&s).starts_with(find), "{}", s.text());
+    // 떠 있는 창에서는 창의 키만 듣는다
+    s.key(KeyCode::Char('p'), CTRL);
+    assert_eq!(foot(&s), "↑↓ enter 고르기 · esc 닫기");
+}
+
 /// 지금 메뉴를 다시 고르면 목록이 접혀 코드가 넓어지고, 어느 메뉴든 고르면 펼쳐진다
 #[test]
 fn the_current_menu_again_folds_the_list() {

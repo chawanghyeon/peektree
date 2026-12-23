@@ -1695,13 +1695,15 @@ impl App {
 
     /// 누르면 이동할 수 있는 이름. 지운 줄, 지난 커밋, 브랜치의 코드에는 없다
     pub fn name_at(&self, line: u32, at: usize) -> Option<(Arc<Doc>, std::ops::Range<usize>)> {
+        let d = self.linked().filter(|_| line != NONE)?;
+        Some((d.clone(), d.b.word(line as usize, at)?))
+    }
+
+    /// 이름을 눌러 정의로 갈 수 있는 코드. ty가 아는 지금의 Python 코드뿐이다
+    pub fn linked(&self) -> Option<&Arc<Doc>> {
         let v = self.view.as_ref()?;
-        if !self.cur.id.live() || matches!(v.mode, Mode::Commit(..) | Mode::Past(..)) || line == NONE {
-            return None;
-        }
-        let d = v.doc()?;
-        let r = python(&v.page.as_ref()?.path).then(|| d.b.word(line as usize, at))??;
-        Some((d.clone(), r))
+        let past = !self.cur.id.live() || matches!(v.mode, Mode::Commit(..) | Mode::Past(..));
+        v.doc().filter(|_| !past && v.page.as_ref().is_some_and(|p| python(&p.path)))
     }
 
     /// 이름의 정의로 간다. 정의한 자리에서 누르면 사용하는 곳을 보여 준다
