@@ -9,7 +9,7 @@ use crate::picture::Pictures;
 use crate::side::{self, Item, Seg};
 use crate::text::{self, Text, cells, clip, number, squeeze, width};
 use crate::theme::{self, bold, fg};
-use crate::view::{GUTTER, Mode, Piece, Shape, Slot};
+use crate::view::{GUTTER, Mode, Shape, Slot};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -21,7 +21,6 @@ struct Span {
     y: u16,
     x: u16,
     end: u16,
-    section: usize,
     line: u32,
     /// 줄바꿈한 조각의 번호
     part: u32,
@@ -434,7 +433,7 @@ impl Ui {
         let mut say = |s: String, st: Style| {
             tail.push(Seg { text: s, style: st, act: None, name: false, prose: false, icon: None })
         };
-        let change = v.sections.first().and_then(|s| s.change.as_ref()).filter(|_| !v.all());
+        let change = v.page.as_ref().and_then(|p| p.change.as_ref());
         if let Some(c) = change {
             let k = match c.kind {
                 Kind::Added => "추가",
@@ -457,13 +456,6 @@ impl Ui {
             say("  저장 안 함".into(), fg(theme::MODIFIED));
         }
         let path = match &v.mode {
-            Mode::All => {
-                let b = app.against.as_deref().unwrap_or("기준");
-                x = put(buf, x, y, end, &format!("{b}에서 갈라진 뒤 바뀐 전부"), fg(theme::STRONG));
-                let more = if app.cur.id.live() { ", 커밋하지 않은 변경 포함" } else { "" };
-                put(buf, x, y, end, &format!("  {}개 파일{more}", number(v.sections.len())), soft);
-                return;
-            }
             Mode::Outside(p) => {
                 let s = p.to_string_lossy().replace('\\', "/");
                 let (what, cut) = match s.find("/site-packages/") {
@@ -517,26 +509,18 @@ impl Ui {
             return;
         }
         let area = Rect::new(r.x, r.y, r.width - 1, r.height);
-        for ((i, p), y) in v.screen().zip(area.top()..area.bottom()) {
-            let s = &v.sections[i];
-            match (&s.slot, p) {
-                (_, Piece::Name) => name_row(buf, area, y, s),
-                (Slot::Note(n), Piece::Note) => {
-                    put(buf, area.x + 2, y, area.right(), n, fg(theme::SOFT));
+        match v.page.as_ref().map(|p| &p.slot) {
+            Some(Slot::Doc(d)) => {
+                for ((row, part), y) in v.screen().zip(area.top()..area.bottom()) {
+                    self.row(buf, area, y, d, row, part, v.hit);
                 }
-                (Slot::Empty, Piece::Note) => {
-                    put(buf, area.x + 2, y, area.right(), "불러오는 중", fg(theme::SOFT));
-                }
-                (Slot::Doc(d), Piece::Code { row, part }) => {
-                    self.row(buf, area, y, d, row, part, i, v.hit.filter(|_| !v.all()));
-                }
-                _ => {}
             }
-        }
-        // 파일 이름은 그 파일을 읽는 동안 맨 위에 남는다
-        if v.all() && v.top.1 > 0 && !matches!(v.piece(v.top.0, v.top.1), Piece::Blank) {
-            name_row(buf, area, area.y, &v.sections[v.top.0]);
-            self.code.retain(|c| c.y != area.y);
+            Some(Slot::Note(n)) => {
+                hint(buf, n);
+            }
+            _ => {
+                hint(buf, "불러오는 중");
+            }
         }
         let (at, all) = v.extent();
         let b = Rect::new(r.right() - 1, r.y, 1, r.height);
@@ -547,17 +531,7 @@ impl Ui {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn row(
-        &mut self,
-        buf: &mut Buffer,
-        a: Rect,
-        y: u16,
-        d: &Doc,
-        row: usize,
-        part: u32,
-        section: usize,
-        hit: Option<u32>,
-    ) {
+    fn row(&mut self, buf: &mut Buffer, a: Rect, y: u16, d: &Doc, row: usize, part: u32, hit: Option<u32>) {
         let half = a.width / 2;
         let split = d.diff && Shape { width: a.width, height: 0 }.split();
         let left = Rect::new(a.x, y, if split { half } else { a.width }, 1);
@@ -568,7 +542,7 @@ impl Ui {
             if let Some((from, to)) = code_line(buf, r, w, t, line, part, look)
                 && new != NONE
             {
-                self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), section, line: new, part, from, to });
+                self.code.push(Span { y, x: r.x + GUTTER, end: r.right(), line: new, part, from, to });
             }
         };
         match d.rows[row] {
@@ -604,23 +578,23 @@ impl Ui {
     }
 
     /// 마우스 아래에 있는 코드의 줄과 글자 위치
-    fn code_at(&self, app: &App, (x, y): (u16, u16)) -> Option<(usize, u32, usize)> {
+    fn code_at(&self, app: &App, (x, y): (u16, u16)) -> Option<(u32, usize)> {
         let s = self.code.iter().find(|s| s.y == y && (s.x..s.end).contains(&x))?;
-        let Slot::Doc(d) = &app.view.as_ref()?.sections[s.section].slot else { return None };
+        let d = app.view.as_ref()?.doc()?;
         let mut at = s.x;
         for c in cells(d.b.line(s.line as usize)).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
             at += c.width as u16;
             if x < at {
-                return Some((s.section, s.line, c.at));
+                return Some((s.line, c.at));
             }
         }
         None
     }
 
     /// 누른 곳에서 커서가 설 자리. 글자가 없는 오른쪽을 누르면 줄 끝이다
-    fn seat(&self, app: &App, (x, y): (u16, u16)) -> Option<(usize, u32, usize)> {
+    fn seat(&self, app: &App, (x, y): (u16, u16)) -> Option<(u32, usize)> {
         let s = self.code.iter().find(|s| s.y == y && (s.x - GUTTER..=s.end).contains(&x))?;
-        let Slot::Doc(d) = &app.view.as_ref()?.sections[s.section].slot else { return None };
+        let d = app.view.as_ref()?.doc()?;
         // 나란히 볼 때 왼쪽은 이전 코드다
         if d.diff && app.shape.split() && s.x < self.body.x + app.shape.half() {
             return None;
@@ -631,11 +605,11 @@ impl Ui {
             at += c.width as u16;
             last = c.at;
             if x < at {
-                return Some((s.section, s.line, c.at));
+                return Some((s.line, c.at));
             }
         }
         // 줄바꿈한 조각의 끝은 다음 조각의 처음이므로 마지막 글자에 선다
-        Some((s.section, s.line, if s.to == l.len() { s.to } else { last }))
+        Some((s.line, if s.to == l.len() { s.to } else { last }))
     }
 
     /// 터미널 커서를 놓을 칸. 화면 밖에 있으면 없다
@@ -652,10 +626,10 @@ impl Ui {
             return;
         }
         let Some(m) = self.mouse else { return };
-        let Some((section, line, at)) = self.code_at(app, m) else { return };
-        let Some((d, r)) = app.name_at(section, line, at) else { return };
+        let Some((line, at)) = self.code_at(app, m) else { return };
+        let Some((d, r)) = app.name_at(line, at) else { return };
         let mine = self.code.iter().find(|s| s.y == m.1 && (s.x..s.end).contains(&m.0)).map(|s| s.x);
-        for s in self.code.iter().filter(|s| s.section == section && s.line == line && Some(s.x) == mine) {
+        for s in self.code.iter().filter(|s| s.line == line && Some(s.x) == mine) {
             let mut x = s.x;
             for c in cells(d.b.line(line as usize)).skip_while(|c| c.at < s.from).take_while(|c| c.at < s.to) {
                 if r.contains(&c.at) {
@@ -958,13 +932,13 @@ impl Ui {
                 self.seek(app, at.1);
             }
             _ if self.held => {
-                if let Some((s, l, c)) = self.code_at(app, at) {
-                    app.define(s, l, c, at);
+                if let Some((l, c)) = self.code_at(app, at) {
+                    app.define(l, c, at);
                 }
             }
             _ => {
-                if let Some((s, l, c)) = self.seat(app, at) {
-                    app.edit_at(s, l, c, at.1 - self.body.y, at);
+                if let Some((l, c)) = self.seat(app, at) {
+                    app.edit_at(l, c, at.1 - self.body.y, at);
                 }
             }
         }
@@ -1185,23 +1159,6 @@ fn bar(buf: &mut Buffer, r: Rect, at: u64, all: u64, bg: Color) -> bool {
 fn divide(buf: &mut Buffer, x: u16, y: u16) {
     if buf[(x, y)].symbol() == " " {
         glyph(buf, x, y, "│", 1, fg(theme::LINE));
-    }
-}
-
-fn name_row(buf: &mut Buffer, a: Rect, y: u16, s: &crate::view::Section) {
-    paint(buf, Rect::new(a.x, y, a.width, 1), theme::HEAD_BG);
-    let Some(c) = &s.change else { return };
-    let n = side::count(c);
-    let w: usize = n.iter().map(|s| width(&s.text)).sum();
-    let edge = a.right() - 2 - (w as u16).min(a.width / 2);
-    let x = put(buf, a.x + 2, y, edge, side::letter(c.kind), side::kind_style(Some(c.kind)));
-    let x = put(buf, x + 2, y, edge, &clip(&c.path, edge.saturating_sub(x + 3) as usize), bold(theme::STRONG));
-    if let Some(o) = &c.old {
-        put(buf, x, y, edge, &format!("  이전 이름 {o}"), fg(theme::SOFT));
-    }
-    let mut x = edge;
-    for s in n {
-        x = put(buf, x, y, a.right(), &s.text, s.style);
     }
 }
 

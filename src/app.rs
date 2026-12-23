@@ -8,7 +8,7 @@ use crate::pool::Pool;
 use crate::store::{self, Store};
 use crate::syntax;
 use crate::text::{self, Text};
-use crate::view::{Anchor, Load as Want, Mode, Shape, Slot, View};
+use crate::view::{Anchor, Load as Want, Mode, Shape, View};
 use crate::watch::{Dirty, How, Watch};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1035,9 +1035,7 @@ impl App {
             self.cursor = None;
             self.reveal = false;
             self.stale = true;
-            if (s.tab == Tab::All || matches!(s.mode, Some(Mode::All | Mode::Since(_))))
-                && matches!(self.cur.all, Load::No)
-            {
+            if (s.tab == Tab::All || matches!(s.mode, Some(Mode::Since(_)))) && matches!(self.cur.all, Load::No) {
                 self.load_all();
             }
             if let Some(Mode::Commit(h, _)) = &s.mode {
@@ -1184,7 +1182,6 @@ impl App {
         match &v.mode {
             Mode::File(p) | Mode::Diff(p) | Mode::Commit(_, p) | Mode::Since(p) => Some(p.clone()),
             Mode::Outside(_) => None,
-            Mode::All => v.anchor().map(|a| a.path),
         }
     }
 
@@ -1295,79 +1292,65 @@ impl App {
                     Some(r) => Side::Blob(r.clone()),
                     None => git::disk(&self.cur.dir, p),
                 };
-                Ok(vec![(p.clone(), None, (Side::None, b))])
+                Ok((p.clone(), None, (Side::None, b)))
             }
-            Mode::Outside(p) => Ok(vec![(p.to_string_lossy().into_owned(), None, (Side::None, git::disk(p, "")))]),
+            Mode::Outside(p) => Ok((p.to_string_lossy().into_owned(), None, (Side::None, git::disk(p, "")))),
             Mode::Diff(p) => match &self.cur.changes {
                 Load::Ok(l) => match l.iter().find(|c| c.path == *p) {
-                    Some(c) => Ok(vec![one(c)]),
+                    Some(c) => Ok(one(c)),
                     None => Err("이 파일에는 이제 커밋하지 않은 변경이 없습니다.".into()),
                 },
                 Load::Err(e) => Err(e.clone()),
                 _ => Err(wait),
             },
             Mode::Commit(h, p) => match self.cur.opened.get(h) {
-                Some(Load::Ok(l)) => l.iter().find(|c| c.path == *p).map(|c| vec![one(c)]).ok_or(wait),
+                Some(Load::Ok(l)) => l.iter().find(|c| c.path == *p).map(one).ok_or(wait),
                 Some(Load::Err(e)) => Err(e.clone()),
                 _ => Err(wait),
             },
             Mode::Since(p) => match &self.cur.all {
-                Load::Ok(l) => l.iter().find(|c| c.path == *p).map(|c| vec![one(c)]).ok_or_else(|| {
+                Load::Ok(l) => l.iter().find(|c| c.path == *p).map(one).ok_or_else(|| {
                     format!("이 파일은 {}에서 갈라진 뒤 바뀌지 않았습니다.", self.against.as_deref().unwrap_or("기준"))
                 }),
-                Load::Err(e) => Err(e.clone()),
-                _ => Err(wait),
-            },
-            Mode::All => match &self.cur.all {
-                Load::Ok(l) if l.is_empty() => {
-                    Err(format!("{}에서 갈라진 뒤 바뀐 것이 없습니다.", self.against.as_deref().unwrap_or("기준")))
-                }
-                Load::Ok(l) => Ok(l.iter().map(one).collect()),
                 Load::Err(e) => Err(e.clone()),
                 _ => Err(wait),
             },
         };
         let Some(v) = &mut self.view else { return };
         match r {
-            Ok(l) => v.set(l),
+            Ok((path, change, want)) => v.set(path, change, want),
             // 다시 읽는 동안에는 보던 코드를 그대로 둔다
-            Err(e) => {
-                v.sections.clear();
-                v.note = Some(e);
-            }
+            Err(e) => v.say(e),
         }
         self.fill();
     }
 
-    /// 화면에 들어온 파일을 읽는다
-    pub fn fill(&mut self) {
+    /// 보여 줄 파일을 읽는다
+    fn fill(&mut self) {
         let Some(v) = &mut self.view else { return };
-        let (id, mode, list) = (v.id, v.mode.clone(), v.wanted());
-        for Want { path, change, want, .. } in list {
-            let (store, dir, rev) = (self.cur.store.clone(), self.cur.dir.clone(), self.cur.rev.clone());
-            let outside = if let Mode::Outside(p) = &mode { Some(p.clone()) } else { None };
-            let warm = self.cur.id.live() && python(&path);
-            self.job(
-                true,
-                move || {
-                    let r = match (&change, outside) {
-                        (Some(c), _) => store.diff(&dir, c),
-                        (None, Some(p)) => store::outside(&p),
-                        (None, None) => store.file(&dir, &path, rev.as_deref()),
-                    };
-                    (path, want, r)
-                },
-                move |app, (path, want, r)| {
-                    if let Some(v) = app.view.as_mut().filter(|v| v.id == id) {
-                        v.loaded(&path, want, r);
-                        app.fill();
-                    }
-                    if warm {
-                        app.warm();
-                    }
-                },
-            );
-        }
+        let (id, mode) = (v.id, v.mode.clone());
+        let Some(Want { path, change, want }) = v.wanted() else { return };
+        let (store, dir, rev) = (self.cur.store.clone(), self.cur.dir.clone(), self.cur.rev.clone());
+        let warm = self.cur.id.live() && python(&path);
+        self.job(
+            true,
+            move || {
+                let r = match (&change, mode) {
+                    (Some(c), _) => store.diff(&dir, c),
+                    (None, Mode::Outside(p)) => store::outside(&p),
+                    (None, _) => store.file(&dir, &path, rev.as_deref()),
+                };
+                (want, r)
+            },
+            move |app, (want, r)| {
+                if let Some(v) = app.view.as_mut().filter(|v| v.id == id) {
+                    v.loaded(want, r);
+                }
+                if warm {
+                    app.warm();
+                }
+            },
+        );
     }
 
     /// 코드가 놓일 크기를 정한다
@@ -1401,14 +1384,12 @@ impl App {
     }
 
     /// 지금 코드의 이 자리에 커서를 둔다. diff에서는 그 파일 전체를 연다. `y`는 누른 줄의 화면 위치
-    pub fn edit_at(&mut self, section: usize, line: u32, at: usize, y: u16, click: (u16, u16)) {
+    pub fn edit_at(&mut self, line: u32, at: usize, y: u16, click: (u16, u16)) {
         let live = self.cur.id.live();
         let Some(v) = self.view.as_mut().filter(|_| live) else { return };
         let r = match v.mode {
             Mode::File(_) => v.edit_at(line as usize, at).map(|()| None),
-            Mode::Diff(_) | Mode::All | Mode::Since(_) => {
-                v.enter(self.seq + 1, section, line as usize, at, y as u32).map(Some)
-            }
+            Mode::Diff(_) | Mode::Since(_) => v.enter(self.seq + 1, line as usize, at, y as u32).map(Some),
             Mode::Outside(_) | Mode::Commit(..) => return,
         };
         match r {
@@ -1431,7 +1412,7 @@ impl App {
         if let Err(e) = v.save(&dir) {
             return self.say(e);
         }
-        let path = v.sections[0].path.clone();
+        let path = v.page.as_ref().map_or_else(String::new, |p| p.path.clone());
         let now = git::disk(&dir, &path);
         self.saved.retain(|x| (&x.0, &x.1) != (&dir, &path));
         self.saved.push((dir, path, now));
@@ -1485,7 +1466,7 @@ impl App {
     fn paint(&mut self) {
         let Some(v) = &mut self.view else { return };
         let Some((t, mut e, _)) = v.editing().filter(|x| x.1.stale && !x.1.painting) else { return };
-        let (id, src, path) = (v.id, t.src.clone(), v.sections[0].path.clone());
+        let (id, src, path) = (v.id, t.src.clone(), v.page.as_ref().map_or_else(String::new, |p| p.path.clone()));
         e.painting = true;
         v.edit = Some(e);
         self.job(
@@ -1526,20 +1507,19 @@ impl App {
     }
 
     /// 누르면 이동할 수 있는 이름. 지운 줄, 지난 커밋, 브랜치의 코드에는 없다
-    pub fn name_at(&self, section: usize, line: u32, at: usize) -> Option<(Arc<Doc>, std::ops::Range<usize>)> {
+    pub fn name_at(&self, line: u32, at: usize) -> Option<(Arc<Doc>, std::ops::Range<usize>)> {
         let v = self.view.as_ref()?;
         if !self.cur.id.live() || matches!(v.mode, Mode::Commit(..)) || line == NONE {
             return None;
         }
-        let s = v.sections.get(section)?;
-        let Slot::Doc(d) = &s.slot else { return None };
-        let r = python(&s.path).then(|| d.b.word(line as usize, at))??;
+        let d = v.doc()?;
+        let r = python(&v.page.as_ref()?.path).then(|| d.b.word(line as usize, at))??;
         Some((d.clone(), r))
     }
 
     /// 이름의 정의로 간다. 정의한 자리에서 누르면 사용하는 곳을 보여 준다
-    pub fn define(&mut self, section: usize, line: u32, at: usize, click: (u16, u16)) {
-        let Some((doc, r)) = self.name_at(section, line, at) else {
+    pub fn define(&mut self, line: u32, at: usize, click: (u16, u16)) {
+        let Some((doc, r)) = self.name_at(line, at) else {
             if matches!(self.cur.id, Id::Ref(..)) {
                 self.tip_at("브랜치의 코드에서는 정의로 이동하지 않습니다. 워크트리에서 열어 주세요", Some(click));
             }
@@ -1549,7 +1529,7 @@ impl App {
         let word = doc.b.line(line as usize)[r.clone()].to_string();
         let path = match &v.mode {
             Mode::Outside(p) => p.clone(),
-            _ => self.cur.dir.join(&v.sections[section].path),
+            _ => self.cur.dir.join(v.page.as_ref().map_or("", |p| &p.path)),
         };
         let (id, slot, find) = (v.id, self.lsp.clone(), self.find_ty);
         let (root, main) = (self.cur.dir.clone(), self.repo.dir.clone());

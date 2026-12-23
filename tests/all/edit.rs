@@ -1021,7 +1021,7 @@ fn random_use_never_loses_letters() {
         let now = |s: &Screen| {
             let v = s.app.view.as_ref()?;
             let (t, e, _) = v.editing()?;
-            Some((v.id, s.app.cur.dir.join(&v.sections[0].path), t.src.clone(), e.dirty))
+            Some((v.id, s.app.cur.dir.join(&v.page.as_ref().unwrap().path), t.src.clone(), e.dirty))
         };
         let before = now(&s);
         let disk = before.as_ref().map(|b| std::fs::read_to_string(&b.1).unwrap());
