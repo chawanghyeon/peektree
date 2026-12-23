@@ -14,7 +14,7 @@ use ratatui::style::{Color, Modifier};
 #[test]
 fn without_pictures_emoji_tell_the_kinds_apart() {
     let r = Repo::new();
-    for f in ["Makefile", "main.rs", "strange.zzz"] {
+    for f in ["Makefile", "main.rs", "architecture.md", "strange.zzz"] {
         write(&r.root, f, "x\n");
     }
     let mut s = Screen::open(&r.root);
@@ -28,6 +28,7 @@ fn without_pictures_emoji_tell_the_kinds_apart() {
         (".gitignore", "   🔧 .gitignore"),
         ("Makefile", "   🔧 Makefile"),
         ("README.md", "   📝 README.md"),
+        ("architecture.md", "   📝 architecture.md"),
         ("main.rs", "   🦀 main.rs"),
         ("strange.zzz", "   📄 strange.zzz"),
     ] {

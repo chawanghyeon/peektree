@@ -119,8 +119,8 @@ fn emoji(icon: &str) -> &'static str {
         "key" | "certificate" => "🔑",
         "lock" => "🔒",
         "license" => "📜",
-        "markdown" | "mdx" | "readme" | "claude" | "gemini-ai" | "changelog" | "contributing" | "todo" | "document"
-        | "word" | "asciidoc" => "📝",
+        "markdown" | "mdx" | "readme" | "claude" | "gemini-ai" | "changelog" | "contributing" | "architecture"
+        | "todo" | "document" | "word" | "asciidoc" => "📝",
         "git" | "makefile" | "cmake" | "just" | "toml" | "yaml" | "json" | "xml" | "settings" | "python-misc"
         | "editorconfig" | "tsconfig" | "jsconfig" | "nodejs" | "npm" | "pnpm" | "yarn" | "uv" | "ruff" | "poetry"
         | "eslint" | "prettier" | "pre-commit" | "tune" | "vite" | "webpack" | "go-mod" | "gradle" => "🔧",
