@@ -1055,18 +1055,7 @@ impl Ui {
             let (dir, name) = p.rsplit_once('/').unwrap_or(("", p));
             let end = r.right() - 1;
             let style = side::kind_style(k);
-            // 소문자로 바꾸면 길이가 달라지는 글자가 있으면 표시하지 않는다
-            let low = name.to_lowercase();
-            let at = (!q.is_empty() && low.len() == name.len()).then(|| low.find(&q)).flatten();
-            let mut x = r.x + 5;
-            match at.and_then(|s| Some((name.get(..s)?, name.get(s..s + q.len())?, name.get(s + q.len()..)?))) {
-                Some((h, m, t)) => {
-                    x = put(buf, x, y, end, h, style);
-                    x = put(buf, x, y, end, m, bold(theme::MATCH));
-                    x = put(buf, x, y, end, t, style);
-                }
-                None => x = put(buf, x, y, end, name, style),
-            }
+            let x = matched(buf, r.x + 5, y, end, name, &q, style);
             let dir = if dir.is_empty() { "최상위 폴더" } else { dir };
             put(buf, x + 2, y, end, &clip(dir, end.saturating_sub(x + 2) as usize), fg(theme::SOFT));
             self.hots.push((line, Hot::Hit(i)));
@@ -1398,10 +1387,7 @@ impl Ui {
     fn find_key(&mut self, app: &mut App, k: KeyEvent, ctrl: bool) {
         let n = self.popup.map_or(1, |p| p.height.saturating_sub(6)).max(1) as usize;
         let Some(f) = &mut app.find else { return };
-        let go = |f: &mut crate::app::Find, by: i64| {
-            f.pick = (f.pick as i64 + by).clamp(0, f.hits.len().saturating_sub(1) as i64) as usize;
-            f.top = f.top.clamp((f.pick + 1).saturating_sub(n), f.pick);
-        };
+        let go = |f: &mut crate::app::Find, by| move_pick(&mut f.pick, &mut f.top, f.hits.len(), by, n);
         match k.code {
             KeyCode::Esc => app.find = None,
             KeyCode::Enter => {
@@ -1419,7 +1405,28 @@ impl Ui {
     }
 }
 
-/// `n`줄이 보이는 목록에서 고른 줄을 옮기고, 그 줄이 보이게 한다
+/// 이름을 놓고 다음 칸을 답한다. 소문자로 친 글자 `q`와 맞은 곳은 눈에 띄게 한다
+fn matched(buf: &mut Buffer, x: u16, y: u16, end: u16, name: &str, q: &str, style: Style) -> u16 {
+    // 소문자로 바꾸면 길이가 달라지는 글자가 있으면 표시하지 않는다
+    let low = name.to_lowercase();
+    let at = (!q.is_empty() && low.len() == name.len()).then(|| low.find(q)).flatten();
+    match at.and_then(|s| Some((name.get(..s)?, name.get(s..s + q.len())?, name.get(s + q.len()..)?))) {
+        Some((h, m, t)) => {
+            let x = put(buf, x, y, end, h, style);
+            let x = put(buf, x, y, end, m, bold(theme::MATCH));
+            put(buf, x, y, end, t, style)
+        }
+        None => put(buf, x, y, end, name, style),
+    }
+}
+
+/// `n`줄이 보이는 `all`줄짜리 목록에서 고른 줄을 옮기고, 그 줄이 보이게 한다
+fn move_pick(pick: &mut usize, top: &mut usize, all: usize, by: i64, n: usize) {
+    *pick = (*pick as i64 + by).clamp(0, all.saturating_sub(1) as i64) as usize;
+    *top = (*top).clamp((*pick + 1).saturating_sub(n), *pick);
+}
+
+/// 파일별로 묶인 목록에서 고른 줄을 옮기고, 그 줄이 보이게 한다
 fn move_in(u: &mut Uses, by: i64, n: u16) {
     u.step(by);
     // 파일의 첫 줄이면 파일 이름도 보이게 한다
