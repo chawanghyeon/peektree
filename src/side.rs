@@ -122,7 +122,7 @@ pub fn items(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     match app.tab {
         Tab::Git => Tree { app, now: (app.now)(), out: vec![], w, pictures }.draw(),
         Tab::Files => files(app, pictures),
-        Tab::All => all(app, pictures),
+        Tab::All => all(app, w, pictures),
         Tab::Changes => changes(app, w, pictures),
         Tab::Commits => commits(app, w, pictures),
     }
@@ -479,14 +479,27 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
     out
 }
 
-fn all(app: &App, pictures: bool) -> Vec<Item> {
+fn all(app: &App, w: usize, pictures: bool) -> Vec<Item> {
     // 어느 브랜치에서 갈라진 뒤의 변경인지
     let mut head = Item { pin: true, ..Item::default() };
-    for b in app.bases() {
-        let on = app.against.as_ref() == Some(&b);
+    let pick = |t: &str, on: bool, act: Act| {
         let style = if on { fg(theme::STRONG).bg(theme::ON) } else { fg(theme::SOFT) };
-        head.left.push(Seg { act: Some(Act::Base(b.clone())), ..seg(format!(" {b} "), style) });
+        Seg { act: Some(act), ..seg(format!(" {t} "), style) }
+    };
+    let bases = app.bases();
+    for b in &bases {
+        head.left.push(pick(b, app.against.as_ref() == Some(b), Act::Base(b.clone())));
     }
+    // 나머지 브랜치는 한 칸에서 고른다. 오른쪽 끝 한 칸과 이름 둘레의 ` ▾ `를 뺀 만큼 이름을 보인다
+    let used: usize = head.left.iter().map(|s| width(&s.text)).sum();
+    let room = w.saturating_sub(used + 5);
+    let other = app.against.as_ref().filter(|a| !bases.contains(a));
+    let name = match other {
+        Some(a) => squeeze(a, room),
+        None if width("다른 브랜치") <= room => "다른 브랜치".into(),
+        None => "다른".into(),
+    };
+    head.left.push(pick(&format!("{name} ▾"), other.is_some(), Act::Others));
     let mut out = vec![head];
     let list = match &app.cur.all {
         Load::Ok(l) => l,

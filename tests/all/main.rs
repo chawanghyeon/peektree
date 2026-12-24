@@ -11,5 +11,6 @@ mod icons;
 mod keys;
 mod look;
 mod next;
+mod others;
 mod search;
 mod terminal;

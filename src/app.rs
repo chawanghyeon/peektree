@@ -3,7 +3,7 @@
 use crate::clip;
 use crate::diff::{Doc, Line, NONE};
 use crate::edit::Go;
-use crate::git::{self, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Side, Status, Worktree};
+use crate::git::{self, Branch, Change, Commit, Kind, Paths, RefKind, Refs, Repo, Res, Side, Status, Worktree};
 use crate::lsp::{self, Lsp, Place};
 use crate::pool::Pool;
 use crate::search;
@@ -140,6 +140,17 @@ pub struct Find {
     pub wait: bool,
 }
 
+/// 전체 diff와 비교할 다른 브랜치 고르기
+pub struct Others {
+    pub query: String,
+    /// 창을 연 때의 브랜치들. 고르는 사이 순서가 바뀌지 않게 한다
+    pub all: Vec<Branch>,
+    /// 친 글자가 든 브랜치. `all`의 번호
+    pub hits: Vec<usize>,
+    pub pick: usize,
+    pub top: usize,
+}
+
 /// 연 파일에서 글자 찾기
 pub struct Here {
     pub query: String,
@@ -235,6 +246,8 @@ pub enum Act {
     Commit(String),
     InCommit(String, String),
     Base(String),
+    /// 늘 보이는 것 말고 다른 기준을 고르는 창을 연다
+    Others,
 }
 
 /// 화면에서 누를 수 있는 곳
@@ -245,6 +258,7 @@ pub enum Hot {
     Back,
     Act(Act),
     Hit(usize),
+    Other(usize),
     Use(usize),
     Bar,
 }
@@ -302,6 +316,7 @@ pub struct App {
     pub graph: Option<Graph>,
     back: Vec<Spot>,
     pub find: Option<Find>,
+    pub others: Option<Others>,
     pub uses: Option<Uses>,
     pub here: Option<Here>,
     pub grep: Option<Grep>,
@@ -393,6 +408,7 @@ impl App {
             graph: None,
             back: vec![],
             find: None,
+            others: None,
             uses: None,
             here: None,
             grep: None,
@@ -709,6 +725,9 @@ impl App {
             |app, (head, refs)| {
                 if let (Ok(h), Ok(r)) = (head, refs) {
                     (app.cur.head, app.cur.refs) = (h, Some(r));
+                    if app.keep_base() {
+                        app.load_ahead();
+                    }
                     app.load();
                 }
             },
@@ -813,12 +832,9 @@ impl App {
                 if app.refs_ready && app.refs == r {
                     return;
                 }
-                let bases = r.bases();
-                if app.against.as_ref().is_none_or(|a| !bases.contains(a)) {
-                    app.against = bases.first().cloned();
-                }
-                let moved = app.tips() != tips_of(&r, app.against.as_deref());
+                let tips = app.tips();
                 let old = std::mem::replace(&mut app.refs, r);
+                let moved = app.keep_base() || app.tips() != tips;
                 app.stale = true;
                 if !app.refs_ready || moved {
                     app.refs_ready = true;
@@ -851,14 +867,30 @@ impl App {
         }
     }
 
-    /// 기준 브랜치의 끝 커밋들
-    fn tips(&self) -> Vec<String> {
-        tips_of(self.cur.refs.as_ref().unwrap_or(&self.refs), self.against.as_deref())
+    /// 지금 보는 저장소의 브랜치들
+    fn own(&self) -> &Refs {
+        self.cur.refs.as_ref().unwrap_or(&self.refs)
     }
 
-    /// 지금 보는 저장소에서 고를 수 있는 기준
+    /// 기준 브랜치의 끝 커밋들
+    fn tips(&self) -> Vec<String> {
+        tips_of(self.own(), self.against.as_deref())
+    }
+
+    /// 지금 보는 저장소에서 늘 보여 주는 기준
     pub fn bases(&self) -> Vec<String> {
-        self.cur.refs.as_ref().unwrap_or(&self.refs).bases()
+        self.own().bases()
+    }
+
+    /// 기준 브랜치가 지금 보는 저장소에 없으면 처음 기준으로 돌린다. 돌렸으면 참
+    fn keep_base(&mut self) -> bool {
+        if !self.tips().is_empty() {
+            return false;
+        }
+        let first = self.bases().into_iter().next();
+        let moved = self.against != first;
+        self.against = first;
+        moved
     }
 
     fn load_ahead(&mut self) {
@@ -1140,7 +1172,7 @@ impl App {
                 // 그사이 지워진 워크트리나 브랜치는 건너뛴다
                 continue;
             }
-            if self.against != s.against && s.against.as_ref().is_none_or(|a| self.bases().contains(a)) {
+            if self.against != s.against && s.against.as_ref().is_none_or(|a| !self.own().tips(a).is_empty()) {
                 self.against = s.against;
                 self.load_base();
                 self.load_ahead();
@@ -1243,9 +1275,7 @@ impl App {
             self.last = id;
         }
         self.cur = t;
-        let bases = self.bases();
-        if self.refs_ready && self.against.as_ref().is_none_or(|a| !bases.contains(a)) {
-            self.against = bases.first().cloned();
+        if self.refs_ready && self.keep_base() {
             self.load_ahead();
         }
         (self.view, self.graph) = (None, None);
@@ -1347,6 +1377,7 @@ impl App {
                     self.commit = Some(h);
                 }
             }
+            Act::Others => self.start_others(),
             Act::Base(b) => {
                 if self.against.as_ref() == Some(&b) {
                     return;
@@ -1530,12 +1561,12 @@ impl App {
 
     /// 떠 있는 창이 있는지
     pub fn floating(&self) -> bool {
-        self.find.is_some() || self.uses.is_some() || self.grep.is_some()
+        self.find.is_some() || self.uses.is_some() || self.grep.is_some() || self.others.is_some()
     }
 
     /// 떠 있는 창을 닫는다
     pub fn dismiss(&mut self) {
-        (self.find, self.uses, self.grep) = (None, None, None);
+        (self.find, self.uses, self.grep, self.others) = (None, None, None, None);
         self.turn.fetch_add(1, Ordering::Relaxed);
         let Some((h, v)) = self.here.take().zip(self.view.as_ref()) else { return };
         // 찾다가 읽던 자리를 벗어났으면 돌아갈 수 있게 한다
@@ -1996,6 +2027,41 @@ impl App {
             self.unfold(&p);
             self.show(Mode::File(p), None, None);
         }
+    }
+
+    // 다른 기준 고르기
+
+    fn start_others(&mut self) {
+        // 지금 보는 브랜치는 자기와 비교할 것이 없다
+        let mine = match &self.cur.id {
+            Id::Tree(p) => self.trees.iter().find(|t| t.path == *p).and_then(|t| t.branch.as_deref()),
+            Id::Ref(k, n) => self.refs.of(*k).find(|r| r.name == *n && r.kind != RefKind::Tag).map(git::branch_name),
+            _ => None,
+        };
+        let bases = self.bases();
+        let mut all = self.own().branches();
+        all.retain(|b| Some(b.name.as_str()) != mine && !bases.contains(&b.name));
+        let pick = all.iter().position(|b| Some(&b.name) == self.against.as_ref()).unwrap_or(0);
+        let hits = (0..all.len()).collect();
+        self.others = Some(Others { query: String::new(), all, hits, pick, top: pick });
+    }
+
+    /// 친 글자가 든 브랜치만 남긴다
+    pub fn narrow(&mut self) {
+        let Some(o) = &mut self.others else { return };
+        let q = o.query.trim().to_lowercase();
+        o.hits = (0..o.all.len()).filter(|i| o.all[*i].name.to_lowercase().contains(&q)).collect();
+        (o.pick, o.top) = (0, 0);
+    }
+
+    pub fn pick_other(&mut self, i: usize) {
+        let Some(o) = &self.others else { return };
+        let Some(b) = o.hits.get(i).map(|i| o.all[*i].name.clone()) else { return };
+        self.others = None;
+        if self.own().tips(&b).is_empty() {
+            return self.say("지워진 브랜치입니다");
+        }
+        self.act(Act::Base(b));
     }
 
     /// 목록의 이 줄이 지금 보고 있는 것인지

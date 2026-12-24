@@ -191,7 +191,9 @@ impl Ui {
         let here = self.here(app, buf);
         self.uses(app, buf);
         let grep = self.grep(app, buf);
-        let cursor = self.find(app, buf).or(grep).or(here).or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
+        let others = self.others(app, buf);
+        let typing = self.find(app, buf).or(others).or(grep).or(here);
+        let cursor = typing.or_else(|| self.caret(app).filter(|_| self.popup.is_none()));
         self.tip(app, buf);
         self.pictures(buf);
         if self.few_colors {
@@ -1070,6 +1072,49 @@ impl Ui {
         Some((cursor, r.y))
     }
 
+    /// 비교할 다른 브랜치를 고르는 창. 누른 칸 바로 아래에 연다
+    fn others(&mut self, app: &mut App, buf: &mut Buffer) -> Option<(u16, u16)> {
+        let mouse = self.mouse;
+        let o = app.others.as_mut()?;
+        let (a, y) = (buf.area, self.list.y + 1);
+        let x = self.list.x.min(a.right() - 2);
+        let h = (o.all.len().min(1000) as u16 + 6).clamp(7, (a.height * 3 / 5).max(7)).min(a.bottom() - y);
+        let r = self.window(buf, Rect::new(x, y, 70.min(a.right() - x), h));
+        let cursor = ask(buf, r.x + 1, r.y, r.right() - 1, &o.query, "브랜치 이름");
+        let n = r.height.saturating_sub(4) as usize;
+        // 처음 열 때도 고른 줄이 보이게 하되, 휠로 내린 자리는 그대로 둔다
+        o.top = o.top.min(o.hits.len().saturating_sub(n));
+        if o.hits.is_empty() {
+            let t = if o.all.is_empty() {
+                "다른 브랜치가 없습니다."
+            } else {
+                "그런 이름의 브랜치가 없습니다."
+            };
+            put(buf, r.x + 2, r.y + 2, r.right(), t, fg(theme::SOFT));
+        }
+        let q = o.query.trim().to_lowercase();
+        for (i, y) in (o.top..o.hits.len()).zip(r.y + 2..r.y + 2 + n as u16) {
+            let line = Rect::new(r.x, y, r.width, 1);
+            if i == o.pick || mouse.is_some_and(|m| line.contains(m.into())) {
+                paint(buf, line, if i == o.pick { theme::ON } else { theme::HOVER });
+            }
+            if i == o.pick {
+                glyph(buf, r.x, y, "❯", 1, fg(theme::POINTER));
+            }
+            let b = &o.all[o.hits[i]];
+            let places = b.places.join(", ");
+            let at = (r.right() - 1).saturating_sub(width(&places) as u16).max(r.x + 2);
+            let end = at.saturating_sub(1);
+            let name = squeeze(&b.name, end.saturating_sub(r.x + 2) as usize);
+            matched(buf, r.x + 2, y, end, &name, &q, fg(theme::INK));
+            put(buf, at, y, r.right() - 1, &places, fg(theme::SOFT));
+            self.hots.push((line, Hot::Other(i)));
+        }
+        let t = format!("브랜치 {}개 중 {}개", number(o.all.len()), number(o.hits.len()));
+        put(buf, r.x + 2, r.bottom() - 1, r.right() - 1, &t, fg(theme::SOFT));
+        Some((cursor, r.y))
+    }
+
     // 입력
 
     /// 화면을 다시 그려야 하면 참
@@ -1082,6 +1127,9 @@ impl Ui {
                 if let Some(f) = &mut app.find {
                     f.query.extend(s.chars().filter(|c| !c.is_control()));
                     app.search();
+                } else if let Some(o) = &mut app.others {
+                    o.query.extend(s.chars().filter(|c| !c.is_control()));
+                    app.narrow();
                 } else if let Some(h) = &mut app.here {
                     h.query.extend(s.chars().filter(|c| !c.is_control() || *c == '\t'));
                     app.look();
@@ -1146,6 +1194,8 @@ impl Ui {
         let step = |v: usize| (v as i64 + by).max(0) as usize;
         if let Some(f) = &mut app.find {
             f.top = step(f.top);
+        } else if let Some(o) = &mut app.others {
+            o.top = step(o.top);
         } else if let Some(u) = app.uses.as_mut().or(app.grep.as_mut().map(|g| &mut g.list)) {
             u.top = step(u.top);
         } else if at.0 < self.body.x {
@@ -1164,6 +1214,7 @@ impl Ui {
         if app.floating() {
             match hot {
                 Some(Hot::Hit(i)) => app.pick_hit(i),
+                Some(Hot::Other(i)) => app.pick_other(i),
                 Some(Hot::Use(i)) if app.grep.is_some() => app.pick_found(i),
                 Some(Hot::Use(i)) => app.pick_use(i),
                 _ if self.popup.is_some_and(|p| p.contains(at.into())) => {}
@@ -1226,6 +1277,9 @@ impl Ui {
         }
         if app.find.is_some() {
             return self.find_key(app, k, ctrl);
+        }
+        if app.others.is_some() {
+            return self.others_key(app, k, ctrl);
         }
         if let Some(h) = &mut app.here {
             return match k.code {
@@ -1400,6 +1454,25 @@ impl Ui {
             KeyCode::PageDown => go(f, n as i64),
             KeyCode::Char('p' | 'ㅔ') if ctrl => app.find = None,
             _ if type_in(&mut f.query, k, ctrl) => app.search(),
+            _ => {}
+        }
+    }
+
+    fn others_key(&mut self, app: &mut App, k: KeyEvent, ctrl: bool) {
+        let n = self.popup.map_or(1, |p| p.height.saturating_sub(6)).max(1) as usize;
+        let Some(o) = &mut app.others else { return };
+        let go = |o: &mut crate::app::Others, by| move_pick(&mut o.pick, &mut o.top, o.hits.len(), by, n);
+        match k.code {
+            KeyCode::Esc => app.others = None,
+            KeyCode::Enter => {
+                let i = o.pick;
+                app.pick_other(i);
+            }
+            KeyCode::Up => go(o, -1),
+            KeyCode::Down => go(o, 1),
+            KeyCode::PageUp => go(o, -(n as i64)),
+            KeyCode::PageDown => go(o, n as i64),
+            _ if type_in(&mut o.query, k, ctrl) => app.narrow(),
             _ => {}
         }
     }

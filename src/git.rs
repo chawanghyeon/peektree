@@ -683,10 +683,30 @@ impl Refs {
         self.refs.iter().filter(move |r| r.kind == k)
     }
 
-    /// 전체 diff의 기준으로 고를 수 있는 이름. 앞에 있는 것이 처음 기준이다.
+    /// 전체 diff의 기준으로 늘 보여 주는 이름. 앞에 있는 것이 처음 기준이다.
     pub fn bases(&self) -> Vec<String> {
         let has = |n: &str| self.refs.iter().any(|r| r.kind != RefKind::Tag && branch_name(r) == n);
         ["staging", "main", "master"].into_iter().filter(|n| has(n)).map(Into::into).collect()
+    }
+
+    /// 이름이 같은 로컬과 원격 브랜치를 하나로 합친 목록. 최근에 커밋한 것이 앞에 온다
+    pub fn branches(&self) -> Vec<Branch> {
+        let mut out: Vec<Branch> = vec![];
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        for r in self.refs.iter().filter(|r| r.kind != RefKind::Tag) {
+            let name = branch_name(r);
+            let i = *seen.entry(name).or_insert_with(|| {
+                out.push(Branch { name: name.into(), places: vec![], time: 0 });
+                out.len() - 1
+            });
+            match r.kind {
+                RefKind::Remote => out[i].places.push(r.name.split_once('/').map_or(&*r.name, |x| x.0).into()),
+                _ => out[i].places.insert(0, "로컬".into()),
+            }
+            out[i].time = out[i].time.max(r.time);
+        }
+        out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
+        out
     }
 
     /// 이름이 같은 로컬과 원격 브랜치의 커밋들
@@ -702,8 +722,18 @@ impl Refs {
     }
 }
 
+/// 이름이 같은 로컬과 원격 브랜치
+#[derive(Clone, Debug, PartialEq)]
+pub struct Branch {
+    pub name: String,
+    /// `로컬`이나 origin 같은 원격의 이름
+    pub places: Vec<String>,
+    /// 마지막 커밋의 시각
+    pub time: i64,
+}
+
 /// origin/main이면 main
-fn branch_name(r: &Ref) -> &str {
+pub fn branch_name(r: &Ref) -> &str {
     match r.kind {
         RefKind::Remote => r.name.split_once('/').map_or(&r.name, |x| x.1),
         _ => &r.name,
