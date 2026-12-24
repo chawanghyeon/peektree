@@ -480,7 +480,8 @@ fn files(app: &App, pictures: bool) -> Vec<Item> {
 }
 
 fn all(app: &App, pictures: bool) -> Vec<Item> {
-    let mut head = Item { pin: true, ..Item::default() }.left(" 기준 ", fg(theme::SOFT));
+    // 어느 브랜치에서 갈라진 뒤의 변경인지
+    let mut head = Item { pin: true, ..Item::default() };
     for b in app.bases() {
         let on = app.against.as_ref() == Some(&b);
         let style = if on { fg(theme::STRONG).bg(theme::ON) } else { fg(theme::SOFT) };
